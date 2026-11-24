@@ -91,7 +91,24 @@ Input and screen capture are abstracted behind backends, chosen at compile time
 archives are treated as untrusted: only `steps.json` and the images it names are
 read (never `report.html`), paths, sizes and image formats are checked.
 
-### Build & run
+### Download
+
+Prebuilt binaries are attached to each [GitHub release](https://github.com/Le-Syl21/support-step-recorder/releases/latest).
+No toolchain is needed: download the file for your system and run `ssr`.
+
+| System | File |
+|---|---|
+| Windows 64-bit | `ssr-windows-x86_64.zip` |
+| macOS (Apple silicon) | `ssr-macos-arm64.tar.gz` |
+| macOS (Intel) | `ssr-macos-x86_64.tar.gz` |
+| Linux x86_64 | `ssr-linux-x86_64.tar.gz` |
+| Linux aarch64 | `ssr-linux-aarch64.tar.gz` |
+
+### Build & run from source
+
+Only needed to develop or to build yourself. Install [Rust](https://rustup.rs). On macOS,
+also install Xcode from the App Store: the window capture links Apple's ScreenCaptureKit
+Swift runtime, which the Command Line Tools alone do not provide.
 
 ```bash
 cargo run -p support-step-recorder-gui      # or: cargo run --bin ssr
@@ -231,7 +248,24 @@ Les archives importées sont considérées comme non fiables : seuls `steps.json
 les images qu'il nomme sont lus (jamais `report.html`) ; chemins, tailles et
 formats d'image sont vérifiés.
 
-### Compilation & lancement
+### Téléchargement
+
+Les binaires précompilés sont joints à chaque [release GitHub](https://github.com/Le-Syl21/support-step-recorder/releases/latest).
+Aucun outil de compilation n'est nécessaire : téléchargez le fichier de votre système et lancez `ssr`.
+
+| Système | Fichier |
+|---|---|
+| Windows 64 bits | `ssr-windows-x86_64.zip` |
+| macOS (Apple silicon) | `ssr-macos-arm64.tar.gz` |
+| macOS (Intel) | `ssr-macos-x86_64.tar.gz` |
+| Linux x86_64 | `ssr-linux-x86_64.tar.gz` |
+| Linux aarch64 | `ssr-linux-aarch64.tar.gz` |
+
+### Compilation & lancement depuis les sources
+
+Uniquement pour développer ou compiler soi-même. Installez [Rust](https://rustup.rs). Sur macOS,
+installez aussi Xcode depuis l'App Store : la capture de fenêtre lie le runtime Swift de
+ScreenCaptureKit, que les seuls Command Line Tools ne fournissent pas.
 
 ```bash
 cargo run -p support-step-recorder-gui      # ou : cargo run --bin ssr
