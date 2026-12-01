@@ -62,9 +62,9 @@ pub fn idle(app: &mut App, root: &mut egui::Ui) {
                             "Al detener la grabación, llegas al editor: renombra, describe, reordena o elimina pasos, y combina varias grabaciones.",
                         ));
                         feature(ui, Icon::Report, lang.pick(
-                            "Enregistrez le projet (.ssrproj) pour le reprendre plus tard, puis exportez un ZIP avec un rapport HTML à envoyer.",
-                            "Save the project (.ssrproj) to pick it up later, then export a ZIP with an HTML report to send.",
-                            "Guarda el proyecto (.ssrproj) para retomarlo más tarde y luego exporta un ZIP con un informe HTML para enviar.",
+                            "Enregistrez le projet (.ssrproj) pour le reprendre plus tard, puis exportez un fichier HTML unique à envoyer.",
+                            "Save the project (.ssrproj) to pick it up later, then export a single HTML file to send.",
+                            "Guarda el proyecto (.ssrproj) para retomarlo más tarde y luego exporta un solo archivo HTML para enviar.",
                         ));
 
                         ui.add_space(18.0);
@@ -360,6 +360,7 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
         Save,
         SaveAs,
         Export,
+        ExportZip,
         Info,
         New,
         OpenProject,
@@ -435,6 +436,7 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
                                 }
                             };
                             item(ui, Act::SaveAs, lang.pick("Enregistrer le projet sous…", "Save project as…", "Guardar el proyecto como…"));
+                            item(ui, Act::ExportZip, lang.pick("Exporter en ZIP (HTML + JSON + images)…", "Export as ZIP (HTML + JSON + images)…", "Exportar como ZIP (HTML + JSON + imágenes)…"));
                             item(ui, Act::Info, lang.pick("Détails du guide…", "Guide details…", "Detalles de la guía…"));
                             if compact {
                                 ui.separator();
@@ -468,9 +470,9 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
                             lang.pick("Exporter le guide…", "Export guide…", "Exportar la guía…"),
                         )
                         .on_hover_text(lang.pick(
-                            "ZIP à partager : rapport HTML, steps.json et captures (Ctrl+E). Ne remplace pas l'enregistrement du projet.",
-                            "ZIP to share: HTML report, steps.json and screenshots (Ctrl+E). Does not replace saving the project.",
-                            "ZIP para compartir: informe HTML, steps.json y capturas (Ctrl+E). No reemplaza el guardado del proyecto.",
+                            "Fichier HTML unique à partager, captures incluses (Ctrl+E). Ne remplace pas l'enregistrement du projet.",
+                            "Single HTML file to share, screenshots included (Ctrl+E). Does not replace saving the project.",
+                            "Un solo archivo HTML para compartir, con las capturas incluidas (Ctrl+E). No reemplaza el guardado del proyecto.",
                         ))
                         .clicked()
                         {
@@ -582,6 +584,10 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
         Some(Act::Export) => {
             app.commit_draft();
             app.export_guide();
+        }
+        Some(Act::ExportZip) => {
+            app.commit_draft();
+            app.export_guide_zip();
         }
         Some(Act::Info) => {
             if let Some(d) = &app.doc {

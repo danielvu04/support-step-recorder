@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use ssr_core::assets::ImageKind;
 use ssr_core::editor::EditorDocument;
 use ssr_core::import::{import_recording, ImportError, ImportLimits};
 use ssr_core::{export, Lang, Progress, Step};
@@ -190,6 +191,162 @@ fn a17_empty_guide_exports() {
     assert!(html.contains("n === 0"));
     let steps: Vec<Step> = serde_json::from_slice(&zip_member(&zip, "steps.json")).unwrap();
     assert!(steps.is_empty());
+    doc.close();
+}
+
+/// Decode standard base64 (the test's own decoder, so the encoder is not
+/// checked against itself).
+fn unbase64(s: &str) -> Vec<u8> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => panic!("not base64: {}", c as char),
+    };
+    let data = s.trim_end_matches('=').as_bytes();
+    let mut out = Vec::new();
+    for chunk in data.chunks(4) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, c)| n | (u32::from(val(*c)) << (18 - 6 * i)));
+        for i in 0..chunk.len() - 1 {
+            out.push((n >> (16 - 8 * i)) as u8);
+        }
+    }
+    out
+}
+
+/// The `src` of every `<img src="…">` of a report, the lightbox excluded.
+fn img_srcs(html: &str) -> Vec<String> {
+    html.split("<img src=\"")
+        .skip(1)
+        .map(|p| p[..p.find('"').unwrap()].to_string())
+        .collect()
+}
+
+/// A single-file export: images inline, nothing external, previews work.
+#[test]
+fn single_html_embeds_every_screenshot() {
+    let scratch = Scratch::new("html1");
+    let mut doc = merged_guide(&scratch);
+    let ids: Vec<_> = doc.steps().iter().map(|s| s.id.unwrap()).collect();
+    doc.set_title(ids[0], Some("<script>alert(1)</script>".into()))
+        .unwrap();
+    let snap = doc.snapshot();
+    let html_path = scratch.path("guide.html");
+    export::export_guide_html(&snap, &html_path, &Progress::new(), Lang::En).unwrap();
+    let html = std::fs::read_to_string(&html_path).unwrap();
+
+    assert!(html.contains("data:image/webp;base64,"));
+    assert!(!html.contains("src=\"step-"), "no linked step image");
+    assert!(!html.contains("src=\"assets/"), "no linked asset");
+    let srcs = img_srcs(&html);
+    let expected = snap.steps.iter().filter(|s| s.screenshot.is_some()).count();
+    assert_eq!(srcs.len(), expected);
+    for src in &srcs {
+        assert!(src.starts_with("data:image/webp;base64,"), "{src:.40}");
+    }
+    // The inlined bytes are the asset's bytes, step by step.
+    let with_image = snap.steps.iter().filter_map(|s| s.screenshot.as_ref());
+    for (r, src) in with_image.zip(&srcs) {
+        let b64 = src.strip_prefix("data:image/webp;base64,").unwrap();
+        assert_eq!(unbase64(b64), snap.assets.read(r).unwrap(), "{r}");
+    }
+    // Offline: no remote resource, no external file.
+    for needle in ["http://", "https://", "<link", "<iframe", "@import", "url("] {
+        assert!(!html.contains(needle), "{needle}");
+    }
+    // The replay, zoom and keyboard script is the same one as in the ZIP.
+    for needle in ["toggleReplay", "function zoom(", "ArrowRight", "ArrowLeft"] {
+        assert!(html.contains(needle), "{needle}");
+    }
+    assert!(!html.contains("<script>alert"), "title still escaped");
+    // The ZIP report of the same guide is unchanged: it still links files.
+    let zip = scratch.path("guide.zip");
+    export::export_guide(&snap, &zip, &Progress::new(), Lang::En).unwrap();
+    let zhtml = String::from_utf8(zip_member(&zip, "report.html")).unwrap();
+    assert!(!zhtml.contains("data:image"));
+    assert!(img_srcs(&zhtml).iter().all(|s| s.starts_with("assets/")));
+    doc.close();
+}
+
+/// A PNG or JPEG image keeps its own MIME type in the data URI.
+#[test]
+fn single_html_uses_the_image_kind_mime() {
+    let scratch = Scratch::new("html-png");
+    let mut doc = new_doc(&scratch);
+    let (r, _) = doc
+        .assets()
+        .put(&png(8, 8, [10, 20, 30]), ImageKind::Png)
+        .unwrap();
+    doc.add_manual_step(0, "Pasted", Some(r.clone())).unwrap();
+    let html_path = scratch.path("png.html");
+    export::export_guide_html(&doc.snapshot(), &html_path, &Progress::new(), Lang::En).unwrap();
+    let html = std::fs::read_to_string(&html_path).unwrap();
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(!html.contains("data:image/webp"));
+    doc.close();
+}
+
+/// An empty guide, and a guide with only written steps, export cleanly.
+#[test]
+fn single_html_without_images() {
+    let scratch = Scratch::new("html-empty");
+    let mut doc = new_doc(&scratch);
+    let path = scratch.path("empty.html");
+    export::export_guide_html(&doc.snapshot(), &path, &Progress::new(), Lang::Fr).unwrap();
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("n === 0"));
+    assert!(!html.contains("<img src=\"data:"));
+    doc.add_manual_step(0, "Written", None).unwrap();
+    export::export_guide_html(&doc.snapshot(), &path, &Progress::new(), Lang::En).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("Written"));
+    doc.close();
+}
+
+/// A missing image is an error, as for the ZIP, and an earlier export at the
+/// same path is left intact with no temporary file behind.
+#[test]
+fn single_html_missing_asset_is_an_error() {
+    let scratch = Scratch::new("html-missing");
+    let doc = merged_guide(&scratch);
+    let path = scratch.path("guide.html");
+    export::export_guide_html(&doc.snapshot(), &path, &Progress::new(), Lang::En).unwrap();
+    let before = sha(&path);
+
+    let snap = doc.snapshot();
+    let victim = snap
+        .steps
+        .iter()
+        .find_map(|s| s.screenshot.clone())
+        .unwrap();
+    std::fs::remove_file(snap.assets.path_of(&victim).unwrap()).unwrap();
+    let err = export::export_guide_html(&snap, &path, &Progress::new(), Lang::En).unwrap_err();
+    assert!(matches!(err, ssr_core::project::SaveError::MissingAsset(_)));
+    assert_eq!(sha(&path), before, "previous export intact");
+
+    let fresh = scratch.path("never.html");
+    assert!(export::export_guide_html(&snap, &fresh, &Progress::new(), Lang::En).is_err());
+    assert!(!fresh.exists(), "no partial file");
+    let leftovers: Vec<_> = std::fs::read_dir(&scratch.0)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "no temporary file left behind");
+    doc.close();
+}
+
+/// An unwritable destination fails cleanly.
+#[test]
+fn single_html_to_a_missing_folder_fails() {
+    let scratch = Scratch::new("html-nodir");
+    let doc = merged_guide(&scratch);
+    let bad = scratch.path("no/such/dir/guide.html");
+    assert!(export::export_guide_html(&doc.snapshot(), &bad, &Progress::new(), Lang::En).is_err());
     doc.close();
 }
 

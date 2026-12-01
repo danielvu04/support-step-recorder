@@ -22,8 +22,9 @@ On every click, `ssr` captures the relevant window, records the **mouse button**
 aggregates **typed text** between clicks, and — when available — the **active
 window** info. When you stop, you land in the **guide editor**: rename and
 describe steps, reorder or delete them, combine several recordings, then save an
-editable **project** (`.ssrproj`) and export a `.zip` bundling the screenshots, a
-`steps.json`, and a self-contained, replayable **HTML report**.
+editable **project** (`.ssrproj`) and export one self-contained, replayable **HTML
+file** with the screenshots embedded (or a `.zip` with the report, a `steps.json`
+and the images).
 
 The interface is available in **English and French** (auto-detected from your
 locale, switchable with the `FR`/`EN` button).
@@ -79,13 +80,15 @@ Input and screen capture are abstracted behind backends, chosen at compile time
    Rename steps, add instructions, reorder, delete, import steps from other
    recordings (**Import…**), add images.
 4. **Save project** (Ctrl+S) writes an editable `.ssrproj`; **Export guide…**
-   (Ctrl+E) writes the shareable `.zip`. Both write a temporary file first and
+   (Ctrl+E) writes the shareable single `.html` file (**More… → Export as ZIP** writes
+   a `.zip` instead). Both write a temporary file first and
    replace the target only once complete.
 
 | File | Contents | Use |
 |---|---|---|
 | `.ssrproj` | `project.json`, `steps.json`, `assets/<sha256>.<ext>` | Reopen and keep editing |
-| `.zip` (export) | `report.html`, `steps.json`, the referenced images | Send to support / colleagues |
+| `.html` (export) | One self-contained report, screenshots embedded | Send to support / colleagues (e.g. Slack) |
+| `.zip` (export) | `report.html`, `steps.json`, the referenced images | Archive, or re-import as a recording |
 
 `ssr file.ssrproj` or `ssr recording.zip` opens a file at start. Imported
 archives are treated as untrusted: only `steps.json` and the images it names are
@@ -174,8 +177,8 @@ agrège le **texte saisi** entre deux clics et — quand c'est disponible — le
 infos de la **fenêtre active**. À l'arrêt, vous arrivez dans l'**éditeur de
 guide** : renommez et décrivez les étapes, réordonnez-les ou supprimez-les,
 combinez plusieurs enregistrements, puis enregistrez un **projet** éditable
-(`.ssrproj`) et exportez un `.zip` regroupant les captures, un `steps.json` et un
-**rapport HTML** autoportant et rejouable.
+(`.ssrproj`) et exportez un seul **fichier HTML** autoportant et rejouable, captures incluses
+(ou un `.zip` avec le rapport, un `steps.json` et les images).
 
 L'interface est disponible en **français et anglais** (détectée depuis la locale,
 basculable via le bouton `FR`/`EN`).
@@ -235,13 +238,15 @@ compilation (`cfg`) et à l'exécution (Wayland ou non) :
    ailleurs. Renommez, ajoutez des consignes, réordonnez, supprimez, importez des
    étapes d'autres enregistrements (**Importer…**), ajoutez des images.
 4. **Enregistrer le projet** (Ctrl+S) écrit un `.ssrproj` éditable ; **Exporter le
-   guide…** (Ctrl+E) écrit le `.zip` à partager. Les deux écrivent d'abord un
+   guide…** (Ctrl+E) écrit le fichier `.html` unique à partager (**Plus… → Exporter en ZIP**
+   écrit un `.zip`). Les deux écrivent d'abord un
    fichier temporaire et ne remplacent la cible qu'une fois complet.
 
 | Fichier | Contenu | Usage |
 |---|---|---|
 | `.ssrproj` | `project.json`, `steps.json`, `assets/<sha256>.<ext>` | Rouvrir et continuer l'édition |
-| `.zip` (export) | `report.html`, `steps.json`, les images référencées | Envoyer au support / à des collègues |
+| `.html` (export) | Un rapport autoportant, captures intégrées | Envoyer au support / à des collègues (Slack…) |
+| `.zip` (export) | `report.html`, `steps.json`, les images référencées | Archiver, ou réimporter comme enregistrement |
 
 `ssr fichier.ssrproj` ou `ssr enregistrement.zip` ouvre un fichier au démarrage.
 Les archives importées sont considérées comme non fiables : seuls `steps.json` et

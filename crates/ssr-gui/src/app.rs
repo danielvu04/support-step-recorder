@@ -1,6 +1,6 @@
 //! Application state and the workflow: idle → recording → editor. Stopping
 //! a recording lands in the editor (no "Save as" dialog); from there the
-//! guide is saved as an editable `.ssrproj` and exported as a shareable ZIP,
+//! guide is saved as an editable `.ssrproj` and exported as a shareable HTML file,
 //! two separate actions. The screens themselves live in [`crate::screens`],
 //! [`crate::review`], [`crate::chrome`], [`crate::dialogs`] and
 //! [`crate::editor_sources`].
@@ -195,6 +195,22 @@ pub enum Intent {
     CloseGuide,
     Recover(PathBuf),
     Quit,
+}
+
+/// What an export writes: the shareable ZIP, or one self-contained HTML file.
+#[derive(Clone, Copy)]
+enum ExportFormat {
+    Zip,
+    Html,
+}
+
+impl ExportFormat {
+    fn ext(self) -> &'static str {
+        match self {
+            ExportFormat::Zip => "zip",
+            ExportFormat::Html => "html",
+        }
+    }
 }
 
 /// Work running on its own thread; the editor is read-only meanwhile.
@@ -673,25 +689,46 @@ impl App {
         );
     }
 
-    /// Export the shareable ZIP (HTML report + JSON + images).
+    /// Export ONE self-contained HTML file (screenshots embedded): the default.
     pub fn export_guide(&mut self) {
+        self.export(ExportFormat::Html);
+    }
+
+    /// Export the ZIP (HTML report + JSON + images).
+    pub fn export_guide_zip(&mut self) {
+        self.export(ExportFormat::Zip);
+    }
+
+    fn export(&mut self, format: ExportFormat) {
         if self.is_busy() {
             return;
         }
         let Some(doc) = &self.doc else { return };
-        let name = format!("{}.zip", steps::file_stem(&doc.metadata().title));
+        let ext = format.ext();
+        let name = format!("{}.{ext}", steps::file_stem(&doc.metadata().title));
+        let (title, filter) = match format {
+            ExportFormat::Zip => (
+                self.t(
+                    "Exporter le guide (ZIP + HTML)",
+                    "Export guide (ZIP + HTML)",
+                    "Exportar guía (ZIP + HTML)",
+                ),
+                self.t("Archive ZIP", "ZIP archive", "Archivo ZIP"),
+            ),
+            ExportFormat::Html => (
+                self.t(
+                    "Exporter le guide (fichier HTML unique)",
+                    "Export guide (single HTML file)",
+                    "Exportar guía (un solo archivo HTML)",
+                ),
+                self.t("Fichier HTML", "HTML file", "Archivo HTML"),
+            ),
+        };
         let mut d = self
             .dialog()
-            .set_title(self.t(
-                "Exporter le guide (ZIP + HTML)",
-                "Export guide (ZIP + HTML)",
-                "Exportar guía (ZIP + HTML)",
-            ))
+            .set_title(title)
             .set_file_name(name)
-            .add_filter(
-                self.t("Archive ZIP", "ZIP archive", "Archivo ZIP"),
-                &["zip"],
-            );
+            .add_filter(filter, &[ext]);
         if let Some(dir) = doc.export_path().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
@@ -699,7 +736,7 @@ impl App {
             return;
         };
         if path.extension().is_none() {
-            path.set_extension("zip");
+            path.set_extension(ext);
         }
         if doc.project_path() == Some(path.as_path()) {
             self.status = Status::ExportFailed(
@@ -721,12 +758,18 @@ impl App {
                 "Exportando la guía…",
             ),
             Some(path.clone()),
-            move |progress| match export::export_guide(&snap, &path, progress, lang) {
-                Ok(()) => JobResult::Exported {
-                    path,
-                    revision: snap.revision,
-                },
-                Err(e) => JobResult::Failed(Status::ExportFailed(e.message(lang))),
+            move |progress| {
+                let result = match format {
+                    ExportFormat::Zip => export::export_guide(&snap, &path, progress, lang),
+                    ExportFormat::Html => export::export_guide_html(&snap, &path, progress, lang),
+                };
+                match result {
+                    Ok(()) => JobResult::Exported {
+                        path,
+                        revision: snap.revision,
+                    },
+                    Err(e) => JobResult::Failed(Status::ExportFailed(e.message(lang))),
+                }
             },
         );
     }

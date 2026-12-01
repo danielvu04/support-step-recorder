@@ -5,6 +5,7 @@
 //! dédupliquées). Les deux écrivent l'archive dans un fichier temporaire voisin
 //! puis le renomment : un export raté laisse l'ancien fichier intact.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -12,6 +13,7 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+use crate::assets::{parse_asset_ref, ImageKind};
 use crate::editor::GuideSnapshot;
 use crate::i18n::Lang;
 use crate::model::{Action, Step, StepKind};
@@ -88,6 +90,7 @@ pub fn export_guide(
             date: guide_date(&guide.metadata.created_at),
             steps: &steps,
             show_elapsed: false,
+            images: ImageSrc::Linked,
         },
         lang,
     );
@@ -115,11 +118,87 @@ pub fn export_guide(
     Ok(())
 }
 
+/// Exports a guide as ONE self-contained `.html` file: every screenshot is
+/// embedded as a `data:` URI, so the file can be shared on its own.
+///
+/// Same rules as [`export_guide`]: an image missing from the workspace is an
+/// error, and a failed export leaves the previous file at `html_path` intact.
+pub fn export_guide_html(
+    guide: &GuideSnapshot,
+    html_path: &Path,
+    progress: &Progress,
+    lang: Lang,
+) -> Result<(), SaveError> {
+    progress.set(lang.msg_building_html());
+    let steps = project::numbered(&guide.steps);
+    let assets = project::referenced_assets(&steps, &guide.assets)?;
+    let mut uris = HashMap::with_capacity(assets.len());
+    for a in &assets {
+        let bytes = guide.assets.read(a)?;
+        let kind = parse_asset_ref(a).map_or(ImageKind::Webp, |(_, kind)| kind);
+        let uri = format!("data:{};base64,{}", mime(kind), base64(&bytes));
+        uris.insert(a.clone(), uri);
+    }
+    let html = render_guide_html(
+        &GuideView {
+            title: &guide.metadata.title,
+            description: &guide.metadata.description,
+            date: guide_date(&guide.metadata.created_at),
+            steps: &steps,
+            show_elapsed: false,
+            images: ImageSrc::Inline(&uris),
+        },
+        lang,
+    );
+
+    project::write_atomically(html_path, |mut file| {
+        file.write_all(html.as_bytes())?;
+        Ok(file)
+    })?;
+    Ok(())
+}
+
+fn mime(kind: ImageKind) -> &'static str {
+    match kind {
+        ImageKind::Png => "image/png",
+        ImageKind::Jpeg => "image/jpeg",
+        ImageKind::Webp => "image/webp",
+    }
+}
+
+/// Standard base64 (RFC 4648, with padding).
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// The date shown under the title: the guide's creation, local time.
 fn guide_date(rfc3339: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(rfc3339)
         .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
+}
+
+/// Where the report's `<img>` get their pixels from.
+pub enum ImageSrc<'a> {
+    /// The asset reference, as a file next to the report (the ZIP layout).
+    Linked,
+    /// A `data:` URI per asset reference (the single-file layout).
+    Inline(&'a HashMap<String, String>),
 }
 
 /// Ce que le gabarit HTML affiche.
@@ -134,6 +213,7 @@ pub struct GuideView<'a> {
     /// faux pour un guide qui peut mêler plusieurs enregistrements (un temps
     /// « global » y serait faux).
     pub show_elapsed: bool,
+    pub images: ImageSrc<'a>,
 }
 
 /// Construit le rapport HTML autoportant (steps + lecteur de relecture).
@@ -145,6 +225,7 @@ pub fn render_html(session: &Session, lang: Lang) -> String {
             date: session.started_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             steps: &session.steps,
             show_elapsed: true,
+            images: ImageSrc::Linked,
         },
         lang,
     )
@@ -155,7 +236,13 @@ pub fn render_html(session: &Session, lang: Lang) -> String {
 pub fn render_guide_html(view: &GuideView<'_>, lang: Lang) -> String {
     let mut steps_html = String::new();
     for (i, step) in view.steps.iter().enumerate() {
-        steps_html.push_str(&render_step(step, i + 1, lang, view.show_elapsed));
+        steps_html.push_str(&render_step(
+            step,
+            i + 1,
+            lang,
+            view.show_elapsed,
+            &view.images,
+        ));
     }
 
     let date = &view.date;
@@ -309,7 +396,13 @@ pub fn render_guide_html(view: &GuideView<'_>, lang: Lang) -> String {
     )
 }
 
-fn render_step(step: &Step, number: usize, lang: Lang, show_elapsed: bool) -> String {
+fn render_step(
+    step: &Step,
+    number: usize,
+    lang: Lang,
+    show_elapsed: bool,
+    images: &ImageSrc<'_>,
+) -> String {
     let typed = matches!(step.action, Action::Text { .. }) && step.kind == StepKind::Captured;
     let class = if typed { "step typed" } else { "step" };
     // Titre saisi dans l'éditeur, sinon description reconstruite dans la
@@ -344,10 +437,16 @@ fn render_step(step: &Step, number: usize, lang: Lang, show_elapsed: bool) -> St
     let image = step
         .screenshot
         .as_ref()
-        .map(|name| {
+        .and_then(|name| match images {
+            ImageSrc::Linked => Some(escape(name)),
+            // Every referenced asset is in the map; a data URI has no
+            // character that needs escaping.
+            ImageSrc::Inline(uris) => uris.get(name).cloned(),
+        })
+        .map(|src| {
             format!(
                 "<img src=\"{}\" alt=\"{} {}\" loading=\"lazy\" onclick=\"zoom(this)\">",
-                escape(name),
+                src,
                 lang.pick(
                     "Capture de l'étape",
                     "Screenshot of step",
@@ -417,5 +516,33 @@ mod tests {
 
         drop(archive);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// RFC 4648 section 10 test vectors.
+    #[test]
+    fn base64_matches_rfc_4648_vectors() {
+        for (input, expected) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(input.as_bytes()), expected, "{input:?}");
+        }
+        // Every byte value, so the `+` and `/` of the alphabet are exercised.
+        let all: Vec<u8> = (0..=255).collect();
+        assert!(base64(&all).starts_with("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIj"));
+        assert_eq!(base64(&[0xFB, 0xFF]), "+/8=");
+        assert_eq!(base64(&[0xFB, 0xFF, 0xBF]), "+/+/");
+    }
+
+    #[test]
+    fn mime_follows_the_image_kind() {
+        assert_eq!(mime(ImageKind::Webp), "image/webp");
+        assert_eq!(mime(ImageKind::Png), "image/png");
+        assert_eq!(mime(ImageKind::Jpeg), "image/jpeg");
     }
 }
