@@ -162,3 +162,36 @@ pub fn zip_member(path: &Path, name: &str) -> Vec<u8> {
 pub fn sha(path: &Path) -> String {
     ssr_core::assets::sha256_file(path).unwrap()
 }
+
+/// Decode standard base64 (the test's own decoder, so the encoder is not
+/// checked against itself).
+pub fn unbase64(s: &str) -> Vec<u8> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => panic!("not base64: {}", c as char),
+    };
+    let data = s.trim_end_matches('=').as_bytes();
+    let mut out = Vec::new();
+    for chunk in data.chunks(4) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, c)| n | (u32::from(val(*c)) << (18 - 6 * i)));
+        for i in 0..chunk.len() - 1 {
+            out.push((n >> (16 - 8 * i)) as u8);
+        }
+    }
+    out
+}
+
+/// The `src` of every `<img src="…">` of a report, the lightbox excluded.
+pub fn img_srcs(html: &str) -> Vec<String> {
+    html.split("<img src=\"")
+        .skip(1)
+        .map(|p| p[..p.find('"').unwrap()].to_string())
+        .collect()
+}

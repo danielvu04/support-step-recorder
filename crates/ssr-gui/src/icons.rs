@@ -53,6 +53,8 @@ pub enum Icon {
     Pencil,
     /// Import into the guide.
     Import,
+    /// A solid block over a frame: black out an area of a screenshot.
+    Redact,
 }
 
 impl Icon {
@@ -346,6 +348,14 @@ impl Icon {
                 ];
                 painter.add(Shape::closed_line(body, stroke));
                 line(at(0.10, -0.26), at(0.26, -0.10));
+            }
+            Icon::Redact => {
+                frame(at(-0.42, -0.34), at(0.42, 0.34), s * 0.06);
+                painter.rect_filled(
+                    Rect::from_min_max(at(-0.22, -0.12), at(0.26, 0.16)),
+                    s * 0.03,
+                    color,
+                );
             }
             Icon::Import => {
                 line(at(0.0, -0.40), at(0.0, 0.10));

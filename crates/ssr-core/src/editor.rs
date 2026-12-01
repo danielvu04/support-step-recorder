@@ -24,6 +24,7 @@ use crate::i18n::Lang;
 use crate::import::{ImportError, ImportLimits, ImportedRecording};
 use crate::model::{Action, Step};
 use crate::project::{self, now_rfc3339, OpenedProject, ProjectMetadata, SourceArchive};
+use crate::redact::{self, RedactError, Region};
 use crate::session::Session;
 use crate::workspace::{RecoveryData, Workspace, RECOVERY_FILE};
 
@@ -45,6 +46,12 @@ pub enum EditError {
     NoChange,
     /// Nothing to undo or redo.
     EmptyHistory,
+    /// The step has no screenshot to redact.
+    NoScreenshot(Uuid),
+    /// No region falls inside the screenshot.
+    OutsideImage,
+    /// The screenshot could not be read, decoded or stored.
+    Image(String),
 }
 
 impl fmt::Display for EditError {
@@ -57,6 +64,9 @@ impl fmt::Display for EditError {
             EditError::InvalidAsset(a) => write!(f, "invalid image reference {a}"),
             EditError::NoChange => write!(f, "nothing changed"),
             EditError::EmptyHistory => write!(f, "nothing to undo or redo"),
+            EditError::NoScreenshot(id) => write!(f, "step {id} has no screenshot"),
+            EditError::OutsideImage => write!(f, "no region inside the screenshot"),
+            EditError::Image(e) => write!(f, "screenshot not redacted: {e}"),
         }
     }
 }
@@ -75,6 +85,7 @@ pub enum EditKind {
     Move,
     Import,
     Redact,
+    RedactImage,
     GuideInfo,
 }
 
@@ -105,6 +116,11 @@ impl EditKind {
                 "masquer le texte saisi",
                 "redact typed text",
                 "ocultar el texto escrito",
+            ),
+            EditKind::RedactImage => lang.pick(
+                "masquer une zone de la capture",
+                "black out screenshot area",
+                "ocultar una zona de la captura",
             ),
             EditKind::GuideInfo => {
                 lang.pick("modifier le guide", "edit guide details", "editar la guía")
@@ -700,6 +716,41 @@ impl EditorDocument {
                 content: REDACTED.into(),
             };
             s.description = Step::build_description(&s.action, s.window.as_ref(), lang);
+            Ok(())
+        })
+    }
+
+    /// Fill `regions` (image pixels) of the screenshot of step `id` with solid
+    /// black, for good: the pixels are replaced in the image data, which is
+    /// stored as a NEW asset, and only this step is pointed at it. Other steps
+    /// that share the original keep it. One undo entry, whatever the number of
+    /// regions; the original stays in the workspace for Undo until the guide
+    /// is closed, but it is no longer referenced, so a save or an export
+    /// leaves it out.
+    pub fn redact_image(&mut self, id: Uuid, regions: &[Region]) -> Result<(), EditError> {
+        let i = self.index_of(id)?;
+        let old = self.steps[i]
+            .screenshot
+            .clone()
+            .ok_or(EditError::NoScreenshot(id))?;
+        let bytes = self
+            .assets
+            .read(&old)
+            .map_err(|e| EditError::Image(e.to_string()))?;
+        let redacted = redact::blackout(&bytes, regions, ImportLimits::default().max_pixels)
+            .map_err(|e| match e {
+                RedactError::NothingToRedact => EditError::OutsideImage,
+                other => EditError::Image(other.to_string()),
+            })?;
+        let (new, _) = self
+            .assets
+            .put(&redacted, assets::ImageKind::Webp)
+            .map_err(|e| EditError::Image(e.to_string()))?;
+        if new == old {
+            return Err(EditError::NoChange);
+        }
+        self.edit(EditKind::RedactImage, |_, steps| {
+            steps[i].screenshot = Some(new);
             Ok(())
         })
     }

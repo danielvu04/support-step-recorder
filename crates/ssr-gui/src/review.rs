@@ -529,9 +529,15 @@ fn selected_step(app: &mut App, ui: &mut egui::Ui, snap: Option<&Snapshot>) {
         .show(ui, |ui| match &row.screenshot {
             Some(name) => match app.textures.full(ui.ctx(), &snap.dir, name) {
                 Some(tex) => {
-                    let actions = app.viewer.show(ui, &tex, lang, true);
+                    let can_redact = editable && app.can_edit();
+                    let actions = app.viewer.show(ui, &tex, lang, true, can_redact);
                     if actions.enlarge {
                         app.enlarged = Some(Viewer::enlarging());
+                    }
+                    if let Some(region) = actions.redact {
+                        app.redact_image(row.id, region);
+                        // The new image shows from the next frame.
+                        ui.ctx().request_repaint();
                     }
                 }
                 None => {

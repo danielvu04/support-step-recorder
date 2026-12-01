@@ -55,6 +55,7 @@ pub enum Status {
     Imported(usize),
     Undone(EditKind),
     Redone(EditKind),
+    RedactFailed(String),
     Interrupted,
     Discarded,
 }
@@ -156,6 +157,14 @@ impl Status {
                 lang.pick("Rétabli :", "Redone:", "Rehecho:"),
                 k.label(lang)
             ),
+            Status::RedactFailed(err) => format!(
+                "{} {err}",
+                lang.pick(
+                    "Zone non masquée :",
+                    "Area not blacked out:",
+                    "Zona no ocultada:"
+                )
+            ),
             Status::Interrupted => lang
                 .pick(
                     "Opération interrompue.",
@@ -180,6 +189,7 @@ impl Status {
                 | Status::ExportFailed(_)
                 | Status::SaveFailed(_)
                 | Status::OpenFailed(_)
+                | Status::RedactFailed(_)
                 | Status::Interrupted
         )
     }
@@ -955,6 +965,41 @@ impl App {
     }
 
     /// Add a PNG/JPEG/WebP: attach to the selected step or make a new step.
+    /// Black out `region` (image pixels) of the screenshot of step `id`.
+    /// A refusal is shown in the status bar: nothing changed, and the user
+    /// has to know.
+    pub fn redact_image(&mut self, id: Uuid, region: ssr_core::redact::Region) {
+        if !self.can_edit() {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut() else { return };
+        match doc.redact_image(id, &[region]) {
+            Ok(()) => self.draft = None,
+            Err(EditError::NoChange) => {}
+            Err(e) => self.status = Status::RedactFailed(self.redact_message(&e)),
+        }
+    }
+
+    fn redact_message(&self, e: &EditError) -> String {
+        match e {
+            EditError::OutsideImage => self
+                .t(
+                    "la sélection est hors de l'image.",
+                    "the selection is outside the image.",
+                    "la selección está fuera de la imagen.",
+                )
+                .into(),
+            EditError::NoScreenshot(_) | EditError::UnknownStep(_) => self
+                .t(
+                    "cette étape n'a plus de capture.",
+                    "this step has no screenshot any more.",
+                    "este paso ya no tiene captura.",
+                )
+                .into(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn add_image(&mut self) {
         if !self.can_edit() {
             return;
