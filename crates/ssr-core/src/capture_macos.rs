@@ -16,21 +16,61 @@ use screencapturekit::stream::content_filter::SCContentFilter;
 use crate::capture::{draw_click_marker, Grab, GrabError};
 use crate::model::WindowInfo;
 
-/// Capture la fenêtre au premier plan pour un clic. `None` si c'est notre propre
-/// fenêtre ou si la capture échoue.
+/// Window ids from the top of the stack down. `SCShareableContent::windows()`
+/// has no documented order, so the stacking comes from xcap, which lists
+/// `CGWindowListCopyWindowInfo` (front to back).
+fn stacking_order() -> Vec<u32> {
+    xcap::Window::all()
+        .map(|ws| ws.iter().filter_map(|w| w.id().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Capture la fenêtre sous le clic (la plus au premier plan), ou à défaut la
+/// plus au premier plan. `Failed` si aucune fenêtre ou si la capture échoue.
 pub fn capture_for_click(pos: Option<(i32, i32)>) -> Grab {
     let content = SCShareableContent::get().map_err(|_| GrabError::Failed)?;
     let own_pid = std::process::id() as i32;
 
-    // `windows()` est ordonné de l'avant vers l'arrière : la première fenêtre
-    // normale (layer 0) visible, qui n'est pas la nôtre, approxime le focus.
-    let window = content
+    let candidates: Vec<_> = content
         .windows()
         .into_iter()
-        .find(|w| {
+        .filter(|w| {
             w.is_on_screen()
                 && w.window_layer() == 0
                 && w.owning_application().map(|a| a.process_id()).unwrap_or(0) != own_pid
+        })
+        .collect();
+
+    // Prefer the windows under the pointer; if none contains it, any candidate.
+    let under_click: Vec<_> = pos
+        .map(|(x, y)| {
+            candidates
+                .iter()
+                .filter(|w| {
+                    let f = w.frame();
+                    (x as f64) >= f.origin.x
+                        && (y as f64) >= f.origin.y
+                        && (x as f64) < f.origin.x + f.size.width
+                        && (y as f64) < f.origin.y + f.size.height
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let pool = if under_click.is_empty() {
+        candidates
+    } else {
+        under_click
+    };
+
+    let order = stacking_order();
+    let window = pool
+        .into_iter()
+        .min_by_key(|w| {
+            order
+                .iter()
+                .position(|id| *id == w.window_id())
+                .unwrap_or(usize::MAX)
         })
         .ok_or(GrabError::Failed)?;
 
