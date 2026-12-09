@@ -95,9 +95,12 @@ pub fn capture_for_click(pos: Option<(i32, i32)>) -> Grab {
         .with_window(&window)
         .build()
         .map_err(|_| GrabError::Failed)?;
+    // The frame is in points: ask for pixels, or a Retina window is captured
+    // at half resolution and its text turns soft.
+    let scale = f64::from(filter.point_pixel_scale()).max(1.0);
     let config = SCStreamConfiguration::new()
-        .with_width(frame.size.width as u32)
-        .with_height(frame.size.height as u32);
+        .with_width((frame.size.width * scale).round() as u32)
+        .with_height((frame.size.height * scale).round() as u32);
 
     let cg = SCScreenshotManager::capture_image(&filter, &config).map_err(|_| GrabError::Failed)?;
     let (w, h) = (cg.width() as u32, cg.height() as u32);
@@ -105,7 +108,10 @@ pub fn capture_for_click(pos: Option<(i32, i32)>) -> Grab {
 
     let mut image = RgbaImage::from_raw(w, h, rgba).ok_or(GrabError::Failed)?;
     if let Some((px, py)) = pos {
-        draw_click_marker(&mut image, px - info.x, py - info.y);
+        // The click is in points; the image is in pixels.
+        let cx = (f64::from(px - info.x) * scale).round() as i32;
+        let cy = (f64::from(py - info.y) * scale).round() as i32;
+        draw_click_marker(&mut image, cx, cy);
     }
     Ok((image, Some(info)))
 }

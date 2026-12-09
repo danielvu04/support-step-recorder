@@ -111,20 +111,27 @@ pub fn encode_webp(image: &RgbaImage, quality: f32) -> Vec<u8> {
     }
 }
 
+/// Rayon (px) de l'anneau pour une image de `width` px : proportionnel à la
+/// largeur pour garder le même aspect sur un écran Retina (capture au double
+/// de pixels) ; jamais sous 16 px (valeur historique des captures ~1200 px).
+pub fn click_marker_radius(width: u32) -> i32 {
+    ((width / 73) as i32).clamp(16, 48)
+}
+
 /// Dessine un marqueur de clic (anneau rouge) centré sur `(cx, cy)`.
 ///
 /// `cx`/`cy` sont exprimés en pixels relatifs à l'image (coin haut-gauche).
 pub fn draw_click_marker(image: &mut RgbaImage, cx: i32, cy: i32) {
-    const RADIUS: i32 = 16;
-    const THICKNESS: i32 = 3;
+    let radius = click_marker_radius(image.width());
+    let thickness = (radius / 5).max(3);
     let red = image::Rgba([235, 30, 30, 255]);
 
     let (w, h) = (image.width() as i32, image.height() as i32);
-    let inner = (RADIUS - THICKNESS).pow(2);
-    let outer = RADIUS.pow(2);
+    let inner = (radius - thickness).pow(2);
+    let outer = radius.pow(2);
 
-    for dy in -RADIUS..=RADIUS {
-        for dx in -RADIUS..=RADIUS {
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
             let dist = dx * dx + dy * dy;
             if dist <= outer && dist >= inner {
                 let (px, py) = (cx + dx, cy + dy);
@@ -456,6 +463,31 @@ mod tests {
     use std::time::Instant;
 
     static T_GATE: Gate = Gate::new();
+
+    #[test]
+    fn marker_radius_scales_with_width_within_bounds() {
+        assert_eq!(click_marker_radius(800), 16, "small images keep 16 px");
+        assert_eq!(click_marker_radius(1168), 16, "historic ~1200 px captures");
+        assert_eq!(click_marker_radius(2336), 32, "Retina capture: double");
+        assert_eq!(click_marker_radius(20_000), 48, "capped");
+    }
+
+    #[test]
+    fn marker_is_drawn_red_and_clipped_at_the_edge() {
+        let mut img = RgbaImage::from_pixel(2336, 1458, image::Rgba([255, 255, 255, 255]));
+        draw_click_marker(&mut img, 500, 400);
+        let r = click_marker_radius(2336);
+        // On the ring, 500 + r - 1 is inside the thickness band.
+        assert_eq!(
+            img.get_pixel((500 + r - 1) as u32, 400).0,
+            [235, 30, 30, 255]
+        );
+        // The centre is untouched.
+        assert_eq!(img.get_pixel(500, 400).0, [255, 255, 255, 255]);
+        // A marker half outside the image must not panic.
+        draw_click_marker(&mut img, 0, 0);
+        draw_click_marker(&mut img, 2335, 1457);
+    }
 
     #[test]
     fn guarded_returns_value() {

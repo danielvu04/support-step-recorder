@@ -286,11 +286,19 @@ pub fn render_guide_html(view: &GuideView<'_>, lang: Lang) -> String {
 <meta name="generator" content="Support Step Recorder">
 <title>{title}</title>
 <style>
-  :root {{ color-scheme: light dark; }}
+  /* Couleurs OPAQUES, jeu clair et jeu sombre : jamais de fond translucide
+     (le rendu dépendait du fond du navigateur, texte illisible). */
+  :root {{ color-scheme: light dark; --bg: #f4f5f7; --card: #fff; --fg: #1a1d23;
+          --muted: #4a5160; --line: #c9cdd6; }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{ --bg: #14171c; --card: #1e232b; --fg: #eef0f4; --muted: #b4bac6;
+            --line: #3a414d; }}
+  }}
   /* La barre collée en haut a une hauteur variable ; on réserve la place au
      défilement pour que les étapes ne se cachent pas dessous. */
   html {{ scroll-padding-top: 8.5rem; }}
-  body {{ font-family: system-ui, sans-serif; margin: 0; background: #1115; }}
+  body {{ font-family: system-ui, sans-serif; margin: 0; background: var(--bg);
+         color: var(--fg); }}
   /* Header + toolbar forment UN seul bloc collé (pas de décalage entre eux). */
   .topbar {{ position: sticky; top: 0; z-index: 10; }}
   header {{ padding: 1rem 1.5rem; background: #2b6cb0; color: #fff; }}
@@ -307,20 +315,21 @@ pub fn render_guide_html(view: &GuideView<'_>, lang: Lang) -> String {
   .nav {{ display: none; }}
   body.replay .nav {{ display: inline-block; }}
   main {{ padding: 1.5rem; max-width: 960px; margin: 0 auto; }}
-  .step {{ background: #fff2; border: 1px solid #8884; border-radius: .6rem;
+  .step {{ background: var(--card); border: 1px solid var(--line); border-radius: .6rem;
           padding: 1rem; margin-bottom: 1.25rem; }}
   .step h2 {{ font-size: 1rem; margin: 0 0 .5rem; }}
   .step .num {{ display: inline-block; min-width: 1.6rem; height: 1.6rem; line-height: 1.6rem;
               text-align: center; background: #2b6cb0; color: #fff; border-radius: 50%;
               margin-right: .5rem; }}
-  .step .ctx {{ font-size: .8rem; opacity: .75; margin: 0 0 .5rem; }}
-  .step img {{ max-width: 100%; height: auto; border: 1px solid #8886; border-radius: .4rem;
+  .step .ctx {{ font-size: .8rem; color: var(--muted); margin: 0 0 .5rem; }}
+  .step img {{ max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: .4rem;
              cursor: zoom-in; }}
   .step.typed {{ border-left: 4px solid #d69e2e; }}
   .step .notes {{ white-space: pre-wrap; margin: 0 0 .75rem; line-height: 1.45; }}
   .intro {{ white-space: pre-wrap; margin: 0 0 1.25rem; line-height: 1.5; }}
   /* Impression : pas de barre collée, une étape ne se coupe pas en deux. */
   @media print {{
+    :root {{ --muted: #333; --line: #999; }}
     .topbar {{ position: static; }}
     .toolbar, #lightbox {{ display: none !important; }}
     body {{ background: #fff; color: #000; }}
