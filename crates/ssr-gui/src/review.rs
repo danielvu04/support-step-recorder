@@ -760,9 +760,41 @@ fn properties(app: &mut App, ui: &mut egui::Ui, row: &StepRow) {
             } else {
                 lang.pick("Ajouter une capture…", "Add screenshot…", "Añadir captura…")
             };
-            if widgets::button(ui, Kind::Secondary, Some(Icon::Image), label).clicked() {
-                act = 4;
-            }
+            ui.menu_button(label, |ui| {
+                if ui
+                    .button(lang.pick(
+                        "Depuis l'ordinateur…",
+                        "From computer…",
+                        "Desde el ordenador…",
+                    ))
+                    .clicked()
+                {
+                    act = 4;
+                    ui.close();
+                }
+                if ui
+                    .button(lang.pick(
+                        "Depuis le presse-papiers (Ctrl+V)",
+                        "From clipboard (Ctrl+V)",
+                        "Desde el portapapeles (Ctrl+V)",
+                    ))
+                    .clicked()
+                {
+                    act = 7;
+                    ui.close();
+                }
+                if ui
+                    .button(lang.pick(
+                        "Capturer l'écran…",
+                        "Capture screenshot…",
+                        "Capturar pantalla…",
+                    ))
+                    .clicked()
+                {
+                    act = 8;
+                    ui.close();
+                }
+            });
             if row.screenshot.is_some()
                 && widgets::button(
                     ui,
@@ -820,6 +852,14 @@ fn properties(app: &mut App, ui: &mut egui::Ui, row: &StepRow) {
         }
         6 => {
             app.edit(|d| d.redact_text(id));
+        }
+        7 => {
+            app.select(id);
+            app.paste_image();
+        }
+        8 => {
+            app.select(id);
+            app.capture_screenshot(ui.ctx());
         }
         _ => {}
     }
