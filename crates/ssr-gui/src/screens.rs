@@ -356,6 +356,8 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
         Redo,
         Import,
         AddImage,
+        PasteImage,
+        CaptureScreenshot,
         AddStep,
         Save,
         SaveAs,
@@ -442,6 +444,8 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
                                 ui.separator();
                                 item(ui, Act::Import, lang.pick("Importer des étapes…", "Import steps…", "Importar pasos…"));
                                 item(ui, Act::AddImage, lang.pick("Ajouter une image…", "Add image…", "Añadir imagen…"));
+                                item(ui, Act::PasteImage, lang.pick("Coller l'image", "Paste image", "Pegar imagen"));
+                                item(ui, Act::CaptureScreenshot, lang.pick("Capturer l'écran", "Capture screenshot", "Capturar pantalla"));
                                 item(ui, Act::AddStep, lang.pick("Ajouter une étape rédigée", "Add written step", "Añadir un paso redactado"));
                                 item(ui, Act::New, lang.pick("Nouvel enregistrement", "New recording", "Nueva grabación"));
                             }
@@ -514,6 +518,36 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
                                 if widgets::button(
                                     ui,
                                     Kind::Ghost,
+                                    Some(Icon::Image),
+                                    lang.pick("Coller", "Paste", "Pegar"),
+                                )
+                                .on_hover_text(lang.pick(
+                                    "Coller une image depuis le presse-papiers (Ctrl+V)",
+                                    "Paste an image from the clipboard (Ctrl+V)",
+                                    "Pegar una imagen desde el portapapeles (Ctrl+V)",
+                                ))
+                                .clicked()
+                                {
+                                    act.set(Some(Act::PasteImage));
+                                }
+                                if widgets::button(
+                                    ui,
+                                    Kind::Ghost,
+                                    Some(Icon::Camera),
+                                    lang.pick("Capturer", "Capture", "Capturar"),
+                                )
+                                .on_hover_text(lang.pick(
+                                    "Capturer une fenêtre ou l'écran",
+                                    "Capture a window or the screen",
+                                    "Capturar una ventana o la pantalla",
+                                ))
+                                .clicked()
+                                {
+                                    act.set(Some(Act::CaptureScreenshot));
+                                }
+                                if widgets::button(
+                                    ui,
+                                    Kind::Ghost,
                                     Some(Icon::Plus),
                                     lang.pick("Étape", "Step", "Paso"),
                                 )
@@ -572,6 +606,8 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
         Some(Act::Redo) => app.redo(),
         Some(Act::Import) => app.import_recordings(),
         Some(Act::AddImage) => app.add_image(),
+        Some(Act::PasteImage) => app.paste_image(),
+        Some(Act::CaptureScreenshot) => app.capture_screenshot(root.ctx()),
         Some(Act::AddStep) => app.add_written_step(),
         Some(Act::Save) => {
             app.commit_draft();

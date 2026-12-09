@@ -5,7 +5,7 @@ mod common;
 use std::collections::HashSet;
 
 use common::*;
-use ssr_core::import::{import_image_file, import_recording, ImportLimits};
+use ssr_core::import::{import_image_bytes, import_image_file, import_recording, ImportLimits};
 use ssr_core::{Action, Lang};
 
 /// A06: a v0.2.0 `steps.json` (none of the editor fields) still loads, and
@@ -132,6 +132,35 @@ fn a10_attach_an_external_png() {
     assert_eq!(sha(&png_path), before);
     std::fs::remove_file(&png_path).unwrap();
     assert!(doc.assets().contains(&asset), "the guide owns its copy");
+    doc.close();
+}
+
+/// Standalone image bytes (clipboard, screenshot) can be imported directly.
+#[test]
+fn attach_image_from_bytes() {
+    let scratch = Scratch::new("bytes_img");
+    let png_bytes = png(20, 15, [4, 5, 6]);
+    let mut doc = new_doc(&scratch);
+    let id = doc.add_manual_step(0, "Pasted step", None).unwrap();
+    let (asset, _) =
+        import_image_bytes(&png_bytes, doc.assets(), &ImportLimits::default()).unwrap();
+    assert!(asset.ends_with(".png"));
+    doc.attach_screenshot(id, asset.clone()).unwrap();
+    assert_eq!(
+        doc.step(id).unwrap().screenshot.as_deref(),
+        Some(asset.as_str())
+    );
+    assert!(doc.assets().contains(&asset));
+
+    // Oversized byte payload is refused
+    let tight = ImportLimits {
+        max_image_bytes: 10,
+        ..Default::default()
+    };
+    assert!(import_image_bytes(&png_bytes, doc.assets(), &tight).is_err());
+
+    // Corrupted bytes are refused
+    assert!(import_image_bytes(b"invalid data", doc.assets(), &ImportLimits::default()).is_err());
     doc.close();
 }
 

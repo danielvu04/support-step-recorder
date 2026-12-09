@@ -4629,6 +4629,7 @@ dependencies = [
 name = "support-step-recorder-gui"
 version = "0.4.0"
 dependencies = [
+ "arboard",
  "chrono",
  "eframe",
  "egui",

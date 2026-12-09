@@ -12,6 +12,7 @@ use std::time::Duration;
 use eframe::egui;
 use ssr_core::editor::{EditError, EditKind};
 use ssr_core::import::{self, ImportLimits, ImportedRecording};
+use ssr_core::model::WindowInfo;
 use ssr_core::project::PROJECT_EXT;
 use ssr_core::workspace::{self, Recoverable, Workspace};
 use ssr_core::{export, EditorDocument, Lang, Progress, Recorder};
@@ -57,6 +58,9 @@ pub enum Status {
     Redone(EditKind),
     RedactFailed(String),
     MarkerFailed(String),
+    NoClipboardImage,
+    PasteFailed(String),
+    CaptureFailed(String),
     Interrupted,
     Discarded,
 }
@@ -174,6 +178,25 @@ impl Status {
                     "Anillo no colocado:"
                 )
             ),
+            Status::NoClipboardImage => lang
+                .pick(
+                    "Aucune image dans le presse-papiers.",
+                    "No image in the clipboard.",
+                    "No hay ninguna imagen en el portapapeles.",
+                )
+                .into(),
+            Status::PasteFailed(err) => format!(
+                "{} {err}",
+                lang.pick("Échec du collage :", "Paste failed:", "Error al pegar:")
+            ),
+            Status::CaptureFailed(err) => format!(
+                "{} {err}",
+                lang.pick(
+                    "Échec de la capture :",
+                    "Capture failed:",
+                    "Error al capturar:"
+                )
+            ),
             Status::Interrupted => lang
                 .pick(
                     "Opération interrompue.",
@@ -200,6 +223,9 @@ impl Status {
                 | Status::OpenFailed(_)
                 | Status::RedactFailed(_)
                 | Status::MarkerFailed(_)
+                | Status::NoClipboardImage
+                | Status::PasteFailed(_)
+                | Status::CaptureFailed(_)
                 | Status::Interrupted
         )
     }
@@ -282,6 +308,11 @@ struct Job {
     pub dest: Option<PathBuf>,
 }
 
+struct CaptureResult {
+    bytes: Vec<u8>,
+    info: Option<WindowInfo>,
+}
+
 /// The title and instructions being typed for the selected step. Kept apart
 /// from the guide so a redraw never overwrites what is being typed; written
 /// back on Enter / focus loss, dropped on Escape.
@@ -331,6 +362,7 @@ pub struct App {
     /// The import dialog, once its recordings are read.
     pub import: Option<ImportDialog>,
     pub pending_image: Option<PendingImage>,
+    pending_capture: Option<Receiver<Option<CaptureResult>>>,
     /// Guide title / introduction being edited.
     pub guide_info: Option<(String, String)>,
     pub draft: Option<Draft>,
@@ -377,6 +409,7 @@ impl App {
             after_save: None,
             import: None,
             pending_image: None,
+            pending_capture: None,
             guide_info: None,
             draft: None,
             dragging: None,
@@ -417,9 +450,9 @@ impl App {
         }
     }
 
-    /// A save, export, open or import is running.
+    /// A save, export, open, import or capture is running.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() || self.picker.is_some()
+        self.job.is_some() || self.picker.is_some() || self.pending_capture.is_some()
     }
 
     pub fn job_title(&self) -> Option<(&'static str, &'static str, &'static str)> {
@@ -1127,17 +1160,155 @@ impl App {
                 return;
             }
         };
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.attach_or_add_step(asset, &title);
+    }
+
+    /// Paste an image from the clipboard and attach it or add a manual step.
+    pub fn paste_image(&mut self) {
+        if !self.can_edit() {
+            return;
+        }
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            self.status = Status::PasteFailed(
+                self.t(
+                    "accès au presse-papiers impossible.",
+                    "could not access clipboard.",
+                    "no se pudo acceder al portapapeles.",
+                )
+                .into(),
+            );
+            return;
+        };
+        let img_data = match clipboard.get_image() {
+            Ok(img) => img,
+            Err(arboard::Error::ContentNotAvailable) => {
+                self.status = Status::NoClipboardImage;
+                return;
+            }
+            Err(e) => {
+                self.status = Status::PasteFailed(e.to_string());
+                return;
+            }
+        };
+        let w = img_data.width as u32;
+        let h = img_data.height as u32;
+        if w == 0 || h == 0 {
+            self.status = Status::NoClipboardImage;
+            return;
+        }
+        if u64::from(w) * u64::from(h) > self.limits.max_pixels {
+            self.status = Status::PasteFailed(format!(
+                "{} ({w}×{h} pixels)",
+                self.t(
+                    "image trop grande",
+                    "image too large",
+                    "imagen demasiado grande"
+                )
+            ));
+            return;
+        }
+        let Some(rgba) = image::RgbaImage::from_raw(w, h, img_data.bytes.into_owned()) else {
+            self.status = Status::PasteFailed(
+                self.t("image invalide.", "invalid image.", "imagen no válida.")
+                    .into(),
+            );
+            return;
+        };
+        let bytes = ssr_core::capture::encode_webp(&rgba, 85.0);
+        let Some(doc) = &mut self.doc else { return };
+        let asset = match ssr_core::import::import_image_bytes(&bytes, doc.assets(), &self.limits) {
+            Ok((a, _)) => a,
+            Err(e) => {
+                self.status = Status::PasteFailed(e.message(self.lang));
+                return;
+            }
+        };
+        let title = self.t("Image collée", "Pasted image", "Imagen pegada");
+        self.attach_or_add_step(asset, title);
+    }
+
+    /// Capture a screenshot of the frontmost window and attach it or add a manual step.
+    pub fn capture_screenshot(&mut self, ctx: &egui::Context) {
+        if !self.can_edit() || self.is_busy() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let result = ssr_core::capture::capture_screenshot().map(|(img, info)| {
+                let bytes = ssr_core::capture::encode_webp(&img, 85.0);
+                CaptureResult { bytes, info }
+            });
+            let _ = tx.send(result);
+        });
+        self.pending_capture = Some(rx);
+    }
+
+    fn poll_capture(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pending_capture else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.pending_capture = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+
+        let Some(capture) = result else {
+            self.status = Status::CaptureFailed(
+                self.t(
+                    "aucune fenêtre capturée.",
+                    "no window captured.",
+                    "no se capturó ninguna ventana.",
+                )
+                .into(),
+            );
+            return;
+        };
+        let Some(doc) = &mut self.doc else { return };
+        let asset = match ssr_core::import::import_image_bytes(
+            &capture.bytes,
+            doc.assets(),
+            &self.limits,
+        ) {
+            Ok((a, _)) => a,
+            Err(e) => {
+                self.status = Status::CaptureFailed(e.message(self.lang));
+                return;
+            }
+        };
+        let default_title = self.t("Capture d'écran", "Screenshot", "Captura de pantalla");
+        let title = capture
+            .info
+            .and_then(|i| {
+                if i.title.is_empty() {
+                    None
+                } else {
+                    Some(i.title)
+                }
+            })
+            .unwrap_or_else(|| default_title.into());
+        self.attach_or_add_step(asset, &title);
+    }
+
+    /// Attach `asset` to the selected step (prompting choice) or add a new manual step with `title`.
+    fn attach_or_add_step(&mut self, asset: String, title: &str) {
+        let Some(doc) = &mut self.doc else { return };
         let selected = self.selected.filter(|id| doc.position(*id).is_some());
         match selected {
-            // Ambiguous: let the user say which.
             Some(target) => self.pending_image = Some(PendingImage { asset, target }),
             None => {
                 let pos = doc.steps().len();
-                let title = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if let Ok(id) = doc.add_manual_step(pos, title, Some(asset)) {
+                let title = title.to_string();
+                if let Some(id) = self.edit(|d| d.add_manual_step(pos, title, Some(asset))) {
                     self.select(id);
                 }
             }
@@ -1508,7 +1679,7 @@ impl App {
         if self.stage() == Stage::Review {
             let shortcut = |m, k| KeyboardShortcut::new(m, k);
             let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-            let (redo, undo, save_as, save, export, up, down, del) = ctx.input_mut(|i| {
+            let (redo, undo, save_as, save, export, paste, up, down, del) = ctx.input_mut(|i| {
                 (
                     i.consume_shortcut(&shortcut(cmd_shift, Key::Z))
                         || i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::Y)),
@@ -1516,6 +1687,7 @@ impl App {
                     i.consume_shortcut(&shortcut(cmd_shift, Key::S)),
                     i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::S)),
                     i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::E)),
+                    i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::V)),
                     i.consume_shortcut(&shortcut(Modifiers::ALT, Key::ArrowUp)),
                     i.consume_shortcut(&shortcut(Modifiers::ALT, Key::ArrowDown)),
                     i.consume_key(Modifiers::NONE, Key::Delete),
@@ -1545,6 +1717,9 @@ impl App {
             }
             if export {
                 self.export_guide();
+            }
+            if paste {
+                self.paste_image();
             }
             if up {
                 self.move_selected(-1);
@@ -1638,6 +1813,7 @@ impl eframe::App for App {
         let ctx = root.ctx().clone();
         self.poll_job();
         self.poll_picker();
+        self.poll_capture(&ctx);
         self.guard_close(&ctx);
         self.track_prefs(&ctx);
         self.textures.begin_frame();

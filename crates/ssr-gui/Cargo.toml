@@ -26,6 +26,7 @@ image = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
+arboard = { workspace = true }
 # Native, cross-platform "Save as" dialog (native on Windows/macOS; on Linux
 # through the xdg-desktop-portal, without a GTK dependency).
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "pollster"] }

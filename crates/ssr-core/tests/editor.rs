@@ -202,6 +202,64 @@ fn export_does_not_clear_dirty() {
     doc.close();
 }
 
+/// Attaching a new asset to a step leaves other steps sharing the asset untouched,
+/// and can be undone in a single undo step.
+#[test]
+fn attach_new_asset_leaves_other_steps_untouched_and_undoes() {
+    let scratch = Scratch::new("shared_asset_attach");
+    let mut doc = new_doc(&scratch);
+    let (img1, _) = doc
+        .assets()
+        .put_checked(&png(4, 4, [1, 2, 3]), 1_000_000)
+        .unwrap();
+    let (img2, _) = doc
+        .assets()
+        .put_checked(&png(4, 4, [4, 5, 6]), 1_000_000)
+        .unwrap();
+
+    let id1 = doc
+        .add_manual_step(0, "Step 1", Some(img1.clone()))
+        .unwrap();
+    let id2 = doc
+        .add_manual_step(1, "Step 2", Some(img1.clone()))
+        .unwrap();
+
+    // Both steps share img1
+    assert_eq!(
+        doc.step(id1).unwrap().screenshot.as_deref(),
+        Some(img1.as_str())
+    );
+    assert_eq!(
+        doc.step(id2).unwrap().screenshot.as_deref(),
+        Some(img1.as_str())
+    );
+
+    // Replace screenshot of step 1 with img2
+    doc.attach_screenshot(id1, img2.clone()).unwrap();
+    assert_eq!(
+        doc.step(id1).unwrap().screenshot.as_deref(),
+        Some(img2.as_str())
+    );
+    assert_eq!(
+        doc.step(id2).unwrap().screenshot.as_deref(),
+        Some(img1.as_str()),
+        "step 2 still has img1"
+    );
+
+    // One undo restores step 1
+    assert_eq!(doc.undo(), Ok(EditKind::AttachImage));
+    assert_eq!(
+        doc.step(id1).unwrap().screenshot.as_deref(),
+        Some(img1.as_str())
+    );
+    assert_eq!(
+        doc.step(id2).unwrap().screenshot.as_deref(),
+        Some(img1.as_str())
+    );
+
+    doc.close();
+}
+
 /// Attaching needs an image of the workspace; inserting needs a valid spot.
 #[test]
 fn rejects_foreign_assets_and_bad_positions() {

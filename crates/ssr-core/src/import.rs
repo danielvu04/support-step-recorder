@@ -262,6 +262,23 @@ pub fn import_recording(
     })
 }
 
+/// Copy standalone PNG/JPEG/WebP bytes into the store.
+pub fn import_image_bytes(
+    bytes: &[u8],
+    store: &AssetStore,
+    limits: &ImportLimits,
+) -> Result<(String, bool), ImportError> {
+    if bytes.len() as u64 > limits.max_image_bytes {
+        return Err(ImportError::TooLarge("image".into()));
+    }
+    store
+        .put_checked(bytes, limits.max_pixels)
+        .map_err(|e| match e {
+            PutError::Image(e) => ImportError::BadImage(e.to_string()),
+            PutError::Io(e) => ImportError::Io(e),
+        })
+}
+
 /// Copy a standalone PNG/JPEG/WebP into the store. The file is only read.
 pub fn import_image_file(
     path: &Path,
@@ -276,12 +293,7 @@ pub fn import_image_file(
         return Err(ImportError::TooLarge(path.display().to_string()));
     }
     let bytes = std::fs::read(path).map_err(ImportError::Io)?;
-    store
-        .put_checked(&bytes, limits.max_pixels)
-        .map_err(|e| match e {
-            PutError::Image(e) => ImportError::BadImage(e.to_string()),
-            PutError::Io(e) => ImportError::Io(e),
-        })
+    import_image_bytes(&bytes, store, limits)
 }
 
 /// `project.json`, refusing a format newer than this build understands.

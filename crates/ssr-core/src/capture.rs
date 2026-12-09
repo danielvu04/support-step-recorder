@@ -280,6 +280,21 @@ pub(crate) fn guarded<T: Send + 'static>(
     rx.recv_timeout(timeout).ok().flatten()
 }
 
+/// Capture une capture d'écran de l'application au premier plan (ou de l'écran),
+/// sans aucun marqueur de clic.
+pub fn capture_screenshot() -> Option<(RgbaImage, Option<WindowInfo>)> {
+    match grab_robust(None) {
+        Some((Pixels::Rgba(img), info)) => Some((img, info)),
+        #[cfg(target_os = "linux")]
+        Some((Pixels::Portal(frame), _)) => {
+            let (rgba, w, h) = frame.to_rgba_cropped()?;
+            let img = RgbaImage::from_raw(w, h, rgba)?;
+            Some((img, None))
+        }
+        _ => None,
+    }
+}
+
 /// Capture pour un clic via la chaîne de repli complète. `None` seulement si le
 /// clic vise notre propre fenêtre ; sinon renvoie toujours quelque chose (au pire
 /// un placeholder), pour ne perdre aucune étape.
