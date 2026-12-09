@@ -246,6 +246,25 @@ enum JobResult {
     Failed(Status),
 }
 
+/// Which action a file dialog was opened for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickerKind {
+    SaveProject,
+    Export,
+    OpenProject,
+    OpenRecording,
+    ImportRecordings,
+    AddImage,
+}
+
+/// A file dialog open on its own thread. A native dialog must not be run
+/// inside the UI frame: on macOS the window event handler is not re-entrant
+/// and the app aborts. The chosen paths (none = cancelled) come back here.
+struct Picker {
+    kind: PickerKind,
+    rx: Receiver<Vec<PathBuf>>,
+}
+
 struct Job {
     rx: Receiver<JobResult>,
     /// Shown in the progress dialog.
@@ -291,6 +310,8 @@ pub struct App {
     /// Long action in progress, shared with the worker threads.
     pub progress: Progress,
     job: Option<Job>,
+    /// File dialog waiting for the user.
+    picker: Option<Picker>,
     /// Last rendered snapshot.
     pub snapshot: Option<Snapshot>,
     /// The unsaved-changes question, with what to do afterwards.
@@ -340,6 +361,7 @@ impl App {
             textures: Textures::default(),
             progress: Progress::new(),
             job: None,
+            picker: None,
             snapshot: None,
             pending: None,
             after_save: None,
@@ -387,7 +409,7 @@ impl App {
 
     /// A save, export, open or import is running.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.picker.is_some()
     }
 
     pub fn job_title(&self) -> Option<(&'static str, &'static str, &'static str)> {
@@ -638,48 +660,111 @@ impl App {
         }
     }
 
+    /// Open `dialog` on its own thread; the answer is handled by `poll_picker`.
+    fn ask(&mut self, kind: PickerKind, dialog: rfd::FileDialog) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let paths = match kind {
+                PickerKind::SaveProject | PickerKind::Export => {
+                    dialog.save_file().into_iter().collect()
+                }
+                PickerKind::OpenProject | PickerKind::OpenRecording | PickerKind::AddImage => {
+                    dialog.pick_file().into_iter().collect()
+                }
+                PickerKind::ImportRecordings => dialog.pick_files().unwrap_or_default(),
+            };
+            let _ = tx.send(paths);
+        });
+        self.picker = Some(Picker { kind, rx });
+    }
+
+    /// Handle the answer of the open file dialog, if it has come.
+    fn poll_picker(&mut self) {
+        let Some(picker) = &self.picker else { return };
+        let mut paths = match picker.rx.try_recv() {
+            Ok(paths) => paths,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+        };
+        let kind = picker.kind;
+        self.picker = None;
+        if kind == PickerKind::ImportRecordings {
+            if !paths.is_empty() {
+                self.import_from(paths);
+            }
+            return;
+        }
+        let path = if paths.is_empty() {
+            None
+        } else {
+            Some(paths.swap_remove(0))
+        };
+        match (kind, path) {
+            (PickerKind::SaveProject, path) => {
+                if let Some(path) = path {
+                    self.save_project_as(path);
+                }
+                if !self.is_busy() {
+                    // Cancelled or refused: nothing saved, nothing done (not a discard).
+                    self.after_save = None;
+                }
+            }
+            (PickerKind::Export, Some(path)) => self.export_to(path),
+            (PickerKind::OpenProject | PickerKind::OpenRecording, Some(path)) => {
+                self.open_path(path);
+            }
+            (PickerKind::AddImage, Some(path)) => self.add_image_from(path),
+            _ => {}
+        }
+    }
+
     /// Save the guide as an editable project (`as_new`: always ask where).
     pub fn save_project(&mut self, as_new: bool) {
         if self.is_busy() {
             return;
         }
         let Some(doc) = &self.doc else { return };
-        let target = match doc.project_path().filter(|_| !as_new) {
-            Some(p) => p.to_path_buf(),
-            None => {
-                let name = format!("{}.{PROJECT_EXT}", steps::file_stem(&doc.metadata().title));
-                let mut d = self
-                    .dialog()
-                    .set_title(self.t("Enregistrer le projet", "Save project", "Guardar proyecto"))
-                    .set_file_name(name)
-                    .add_filter(
-                        self.t("Projet SSR", "SSR project", "Proyecto SSR"),
-                        &[PROJECT_EXT],
-                    );
-                if let Some(dir) = doc.project_path().and_then(|p| p.parent()) {
-                    d = d.set_directory(dir);
-                }
-                let Some(mut path) = d.save_file() else {
-                    return; // cancelled: nothing happens
-                };
-                if path.extension().and_then(|e| e.to_str()) != Some(PROJECT_EXT) {
-                    // Never turn e.g. a recording's `.zip` into a project:
-                    // append the extension and refuse to clobber silently.
-                    let mut s = path.into_os_string();
-                    s.push(format!(".{PROJECT_EXT}"));
-                    path = PathBuf::from(s);
-                    if path.exists() {
-                        self.status = Status::SaveFailed(format!(
-                            "{} {}",
-                            self.t("existe déjà :", "already exists:", "ya existe:"),
-                            path.display()
-                        ));
-                        return;
-                    }
-                }
-                path
+        let Some(target) = doc.project_path().filter(|_| !as_new) else {
+            let name = format!("{}.{PROJECT_EXT}", steps::file_stem(&doc.metadata().title));
+            let mut d = self
+                .dialog()
+                .set_title(self.t("Enregistrer le projet", "Save project", "Guardar proyecto"))
+                .set_file_name(name)
+                .add_filter(
+                    self.t("Projet SSR", "SSR project", "Proyecto SSR"),
+                    &[PROJECT_EXT],
+                );
+            if let Some(dir) = doc.project_path().and_then(|p| p.parent()) {
+                d = d.set_directory(dir);
             }
+            self.ask(PickerKind::SaveProject, d);
+            return;
         };
+        self.save_project_to(target.to_path_buf());
+    }
+
+    /// The path chosen in the "Save project" dialog.
+    fn save_project_as(&mut self, mut path: PathBuf) {
+        if path.extension().and_then(|e| e.to_str()) != Some(PROJECT_EXT) {
+            // Never turn e.g. a recording's `.zip` into a project:
+            // append the extension and refuse to clobber silently.
+            let mut s = path.into_os_string();
+            s.push(format!(".{PROJECT_EXT}"));
+            path = PathBuf::from(s);
+            if path.exists() {
+                self.status = Status::SaveFailed(format!(
+                    "{} {}",
+                    self.t("existe déjà :", "already exists:", "ya existe:"),
+                    path.display()
+                ));
+                return;
+            }
+        }
+        self.save_project_to(path);
+    }
+
+    fn save_project_to(&mut self, target: PathBuf) {
+        let Some(doc) = &self.doc else { return };
         let snap = doc.snapshot();
         let lang = self.lang;
         self.spawn(
@@ -742,9 +827,12 @@ impl App {
         if let Some(dir) = doc.export_path().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
-        let Some(mut path) = d.save_file() else {
-            return;
-        };
+        self.ask(PickerKind::Export, d);
+    }
+
+    /// The path chosen in the "Export guide" dialog.
+    fn export_to(&mut self, mut path: PathBuf) {
+        let Some(doc) = &self.doc else { return };
         if path.extension().is_none() {
             path.set_extension(ext);
         }
@@ -785,23 +873,19 @@ impl App {
     }
 
     fn open_project(&mut self) {
-        let Some(path) = self
+        let d = self
             .dialog()
             .set_title(self.t("Ouvrir un projet", "Open project", "Abrir proyecto"))
             .add_filter(
                 self.t("Projet SSR", "SSR project", "Proyecto SSR"),
                 &[PROJECT_EXT],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        self.open_path(path);
+            );
+        self.ask(PickerKind::OpenProject, d);
     }
 
     /// Open an exported recording (v0.2.0 ZIP) as a new, untitled guide.
     fn open_recording(&mut self) {
-        let Some(path) = self
+        let d = self
             .dialog()
             .set_title(self.t(
                 "Ouvrir un enregistrement",
@@ -815,12 +899,8 @@ impl App {
                     "Grabación o proyecto",
                 ),
                 &["zip", PROJECT_EXT],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        self.open_path(path);
+            );
+        self.ask(PickerKind::OpenRecording, d);
     }
 
     /// Open a `.ssrproj` as a project, anything else as a recording to edit.
@@ -911,7 +991,7 @@ impl App {
         if !self.can_edit() {
             return;
         }
-        let Some(paths) = self
+        let d = self
             .dialog()
             .set_title(self.t(
                 "Importer des étapes d'enregistrements",
@@ -925,11 +1005,12 @@ impl App {
                     "Grabación o proyecto",
                 ),
                 &["zip", PROJECT_EXT],
-            )
-            .pick_files()
-        else {
-            return;
-        };
+            );
+        self.ask(PickerKind::ImportRecordings, d);
+    }
+
+    /// The recordings chosen in the import dialog.
+    fn import_from(&mut self, paths: Vec<PathBuf>) {
         if let Some(p) = paths.first() {
             self.prefs.remember_dir(p);
         }
@@ -1004,14 +1085,15 @@ impl App {
         if !self.can_edit() {
             return;
         }
-        let Some(path) = self
+        let d = self
             .dialog()
             .set_title(self.t("Ajouter une image", "Add image", "Añadir imagen"))
-            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-        else {
-            return;
-        };
+            .add_filter("Image", &["png", "jpg", "jpeg", "webp"]);
+        self.ask(PickerKind::AddImage, d);
+    }
+
+    /// The image chosen in the "Add image" dialog.
+    fn add_image_from(&mut self, path: PathBuf) {
         self.prefs.remember_dir(&path);
         let Some(doc) = &mut self.doc else { return };
         let asset = match import::import_image_file(&path, doc.assets(), &self.limits) {
@@ -1531,6 +1613,7 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.poll_job();
+        self.poll_picker();
         self.guard_close(&ctx);
         self.track_prefs(&ctx);
         self.textures.begin_frame();
