@@ -45,7 +45,8 @@ locale, switchable with the `FR`/`EN` button).
 - **Guide editor**: custom step titles and multi-line instructions, drag and
   drop (or Alt+↑/↓) to reorder, select several steps (Ctrl+click, Shift+click,
   Ctrl+A) to move or delete them together, delete a step or only its screenshot, add
-  PNG/JPEG/WebP images or written steps, redact typed text, undo/redo.
+  PNG/JPEG/WebP images, paste from clipboard (Ctrl+V), capture in-app screenshots,
+  black out areas (redaction), mark clicks, add written steps, redact typed text, undo/redo.
 - **Reuse earlier recordings**: open a ZIP exported by v0.2.0 or later, or import
   chosen steps from several recordings into one master guide. Source archives
   are never modified; same-named screenshots never collide.
@@ -114,7 +115,12 @@ also install Xcode from the App Store: the window capture links Apple's ScreenCa
 Swift runtime, which the Command Line Tools alone do not provide.
 
 ```bash
-cargo run -p support-step-recorder-gui      # or: cargo run --bin ssr
+# On Linux / Windows:
+cargo run --release -p support-step-recorder-gui
+
+# On macOS (links ScreenCaptureKit Swift runtime):
+RUSTFLAGS="-C link-arg=-Wl,-rpath,/usr/lib/swift" cargo run --release -p support-step-recorder-gui
+
 cargo test --workspace    # run the tests
 ```
 
@@ -200,7 +206,8 @@ basculable via le bouton `FR`/`EN`).
   lignes, glisser-déposer (ou Alt+↑/↓) pour réordonner, sélection multiple
   (Ctrl+clic, Maj+clic, Ctrl+A) pour déplacer ou supprimer plusieurs étapes
   d'un coup, suppression d'une étape
-  ou de sa seule capture, ajout d'images PNG/JPEG/WebP ou d'étapes rédigées,
+  ou de sa seule capture, ajout d'images PNG/JPEG/WebP, collage depuis le presse-papiers (Ctrl+V),
+  capture d'écran intégrée, masquage de zones, marquage de clics, étapes rédigées,
   masquage du texte saisi, annuler/rétablir.
 - **Réutiliser d'anciens enregistrements** : ouvrir un ZIP exporté par la v0.2.0
   ou plus récente, ou importer des étapes choisies de plusieurs enregistrements
@@ -273,7 +280,12 @@ installez aussi Xcode depuis l'App Store : la capture de fenêtre lie le runtime
 ScreenCaptureKit, que les seuls Command Line Tools ne fournissent pas.
 
 ```bash
-cargo run -p support-step-recorder-gui      # ou : cargo run --bin ssr
+# Sous Linux / Windows :
+cargo run --release -p support-step-recorder-gui
+
+# Sous macOS (lie le runtime Swift de ScreenCaptureKit) :
+RUSTFLAGS="-C link-arg=-Wl,-rpath,/usr/lib/swift" cargo run --release -p support-step-recorder-gui
+
 cargo test --workspace    # lancer les tests
 ```
 
