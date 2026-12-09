@@ -237,10 +237,10 @@ enum JobResult {
 }
 
 /// Which action a file dialog was opened for.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum PickerKind {
     SaveProject,
-    Export,
+    Export(ExportFormat),
     OpenProject,
     OpenRecording,
     ImportRecordings,
@@ -655,7 +655,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let paths = match kind {
-                PickerKind::SaveProject | PickerKind::Export => {
+                PickerKind::SaveProject | PickerKind::Export(_) => {
                     dialog.save_file().into_iter().collect()
                 }
                 PickerKind::OpenProject | PickerKind::OpenRecording | PickerKind::AddImage => {
@@ -678,7 +678,7 @@ impl App {
         };
         let kind = picker.kind;
         self.picker = None;
-        if kind == PickerKind::ImportRecordings {
+        if matches!(kind, PickerKind::ImportRecordings) {
             if !paths.is_empty() {
                 self.import_from(paths);
             }
@@ -699,7 +699,7 @@ impl App {
                     self.after_save = None;
                 }
             }
-            (PickerKind::Export, Some(path)) => self.export_to(path),
+            (PickerKind::Export(format), Some(path)) => self.export_to(format, path),
             (PickerKind::OpenProject | PickerKind::OpenRecording, Some(path)) => {
                 self.open_path(path);
             }
@@ -817,14 +817,14 @@ impl App {
         if let Some(dir) = doc.export_path().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
-        self.ask(PickerKind::Export, d);
+        self.ask(PickerKind::Export(format), d);
     }
 
     /// The path chosen in the "Export guide" dialog.
-    fn export_to(&mut self, mut path: PathBuf) {
+    fn export_to(&mut self, format: ExportFormat, mut path: PathBuf) {
         let Some(doc) = &self.doc else { return };
         if path.extension().is_none() {
-            path.set_extension(ext);
+            path.set_extension(format.ext());
         }
         if doc.project_path() == Some(path.as_path()) {
             self.status = Status::ExportFailed(
