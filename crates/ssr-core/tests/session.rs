@@ -76,6 +76,12 @@ fn records_text_then_click_and_exports() {
     let html = fs::read_to_string(dir.join("report.html")).unwrap();
     assert!(html.contains("Bonjour"));
     assert!(html.contains("Support Step Recorder"));
+    // Opaque page and cards: a translucent background made the report depend
+    // on the browser's own backdrop and washed out the text.
+    assert!(html.contains("background: var(--bg)"));
+    assert!(html.contains("background: var(--card)"));
+    assert!(!html.contains("background: #1115"));
+    assert!(!html.contains("background: #fff2"));
 
     // Même session, rapport en espagnol.
     export::write_report(&session, Lang::Es).unwrap();
