@@ -539,6 +539,10 @@ fn selected_step(app: &mut App, ui: &mut egui::Ui, snap: Option<&Snapshot>) {
                         // The new image shows from the next frame.
                         ui.ctx().request_repaint();
                     }
+                    if let Some((x, y)) = actions.marker {
+                        app.add_click_marker(row.id, x, y);
+                        ui.ctx().request_repaint();
+                    }
                 }
                 None => {
                     let msg = if app.stage() == Stage::Recording {

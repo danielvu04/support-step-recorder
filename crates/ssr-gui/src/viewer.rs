@@ -26,6 +26,9 @@ pub struct Viewer {
     max_fit: f32,
     /// Black-out mode: a drag selects an area instead of panning.
     redact: bool,
+    /// Click-marker mode: a click puts the red ring there instead of
+    /// panning. Never on together with `redact`.
+    marker: bool,
     /// The area being dragged, as two corners in **image pixels** (so it
     /// stays right if the view zooms or pans meanwhile).
     drag: Option<(Vec2, Vec2)>,
@@ -42,6 +45,7 @@ impl Default for Viewer {
             pan: Vec2::ZERO,
             max_fit: 1.0,
             redact: false,
+            marker: false,
             drag: None,
             keep_view: false,
         }
@@ -54,6 +58,8 @@ pub struct ToolbarActions {
     pub enlarge: bool,
     /// An area to black out, in image pixels (the drag was released).
     pub redact: Option<Region>,
+    /// The image pixel to draw the click ring on (the image was clicked).
+    pub marker: Option<(u32, u32)>,
 }
 
 impl Viewer {
@@ -97,6 +103,7 @@ impl Viewer {
         }
         if !can_redact {
             self.redact = false;
+            self.marker = false;
             self.drag = None;
         }
 
@@ -178,12 +185,37 @@ impl Viewer {
                     .clicked()
                 {
                     self.redact = !self.redact;
+                    self.marker = false;
+                    self.drag = None;
+                }
+                let kind = if self.marker {
+                    Kind::Primary
+                } else {
+                    Kind::Ghost
+                };
+                let label = lang.pick("Marquer le clic", "Mark the click", "Marcar el clic");
+                if widgets::button(ui, kind, Some(Icon::ClickMarker), label)
+                    .on_hover_text(lang.pick(
+                        "Cliquez sur la capture à l'endroit du clic : l'anneau rouge y est dessiné, comme sur une capture enregistrée. Annulable avec Annuler.",
+                        "Click the screenshot where the click happened: the red ring is drawn there, like on a recorded screenshot. Undo removes it.",
+                        "Haz clic en la captura donde ocurrió el clic: se dibuja el anillo rojo, como en una captura grabada. Deshacer lo quita.",
+                    ))
+                    .clicked()
+                {
+                    self.marker = !self.marker;
+                    self.redact = false;
                     self.drag = None;
                 }
             }
             ui.add_space(8.0);
             let p = pal(ui.ctx());
-            let hint = if self.redact {
+            let hint = if self.marker {
+                lang.pick(
+                    "Clic : poser l'anneau rouge · molette : zoom",
+                    "Click: place the red ring · wheel: zoom",
+                    "Clic: poner el anillo rojo · rueda: zoom",
+                )
+            } else if self.redact {
                 lang.pick(
                     "Glisser : masquer une zone · molette : zoom",
                     "Drag: black out an area · wheel: zoom",
@@ -208,19 +240,20 @@ impl Viewer {
 
         let size = ui.available_size().max(vec2(40.0, 40.0));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        actions.redact = self.canvas(ui, rect, &resp, tex);
+        (actions.redact, actions.marker) = self.canvas(ui, rect, &resp, tex);
         actions
     }
 
     /// Paint the image in `rect` and react to the pointer on `resp`. Returns
-    /// the area to black out when a black-out drag was just released.
+    /// the area to black out when a black-out drag was just released, and the
+    /// image pixel clicked in click-marker mode.
     pub fn canvas(
         &mut self,
         ui: &Ui,
         rect: Rect,
         resp: &Response,
         tex: &TextureHandle,
-    ) -> Option<Region> {
+    ) -> (Option<Region>, Option<(u32, u32)>) {
         let p = pal(ui.ctx());
         let img = tex.size_vec2();
         let fit = fit_scale(img, rect.size(), self.max_fit);
@@ -242,10 +275,11 @@ impl Viewer {
                 }
             }
         }
-        if resp.dragged() && !self.redact {
+        let editing = self.redact || self.marker;
+        if resp.dragged() && !editing {
             self.pan += resp.drag_delta();
         }
-        if resp.double_clicked() && !self.redact {
+        if resp.double_clicked() && !editing {
             let actual = 1.0 / (fit * ppp);
             if (self.zoom - 1.0).abs() < 1e-3 && (actual - 1.0).abs() > 1e-3 {
                 if let Some(at) = resp.interact_pointer_pos() {
@@ -264,6 +298,15 @@ impl Viewer {
             self.drag_area(ui, resp, image_rect, img)
         } else {
             self.drag = None;
+            None
+        };
+        let marker = if self.marker && resp.clicked() {
+            let point = resp
+                .interact_pointer_pos()
+                .and_then(|p| marker_point(screen_to_image(p, image_rect, img), img));
+            self.keep_view = point.is_some();
+            point
+        } else {
             None
         };
 
@@ -295,7 +338,7 @@ impl Viewer {
                 );
             }
         }
-        if self.redact {
+        if editing {
             resp.clone().on_hover_cursor(egui::CursorIcon::Crosshair);
         } else if self.zoom > 1.0 + 1e-3 {
             resp.clone().on_hover_cursor(if resp.dragged() {
@@ -304,7 +347,7 @@ impl Viewer {
                 egui::CursorIcon::Grab
             });
         }
-        redaction
+        (redaction, marker)
     }
 
     /// Follow a black-out drag; the area is returned when it is released.
@@ -376,6 +419,13 @@ fn screen_to_image(p: Pos2, image_rect: Rect, img: Vec2) -> Vec2 {
         return Vec2::ZERO;
     }
     (p - image_rect.min) / size * img
+}
+
+/// The whole image pixel containing `v` (image pixels, fractional); `None`
+/// when `v` is outside the image: a click beside it places nothing.
+fn marker_point(v: Vec2, img: Vec2) -> Option<(u32, u32)> {
+    let inside = v.x >= 0.0 && v.y >= 0.0 && v.x < img.x && v.y < img.y;
+    inside.then_some((v.x as u32, v.y as u32))
 }
 
 /// The whole-pixel rectangle covering the drag from `a` to `b` (image
@@ -512,6 +562,41 @@ mod tests {
             region_from_points(vec2(0.0, 0.0), vec2(64.0, 40.0), img),
             Some(Region::new(0, 0, 64, 40))
         );
+    }
+
+    #[test]
+    fn a_click_gives_the_image_pixel_under_it_whatever_the_zoom_and_the_pan() {
+        let img = vec2(400.0, 300.0);
+        for (scale, pan) in [
+            (1.0, Vec2::ZERO),
+            (0.5, vec2(3.0, -4.0)),
+            (3.7, vec2(-150.0, 90.0)),
+        ] {
+            let canvas = Rect::from_min_size(pos2(100.0, 50.0), vec2(800.0, 600.0));
+            let rect = image_rect(canvas, pan, img, scale);
+            // The middle of image pixel (123, 45).
+            let at = rect.min + vec2(123.5, 45.5) * scale;
+            assert_eq!(
+                marker_point(screen_to_image(at, rect, img), img),
+                Some((123, 45)),
+                "scale {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_beside_the_image_places_no_marker() {
+        let img = vec2(100.0, 80.0);
+        assert_eq!(marker_point(vec2(0.0, 0.0), img), Some((0, 0)));
+        assert_eq!(marker_point(vec2(99.9, 79.9), img), Some((99, 79)));
+        for v in [
+            vec2(-0.1, 10.0),
+            vec2(10.0, -0.1),
+            vec2(100.0, 10.0),
+            vec2(10.0, 80.0),
+        ] {
+            assert_eq!(marker_point(v, img), None, "{v:?}");
+        }
     }
 
     #[test]

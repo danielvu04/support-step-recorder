@@ -85,6 +85,23 @@ pub fn blackout(bytes: &[u8], regions: &[Region], max_pixels: u64) -> Result<Vec
     encode_lossless(&img)
 }
 
+/// `bytes` (PNG, JPEG or WebP, at most `max_pixels`) with the red click ring
+/// drawn centred on the image pixel `(x, y)`, as lossless WebP. The ring is
+/// the one the recorder draws on a captured step, sized to the image width,
+/// so a screenshot added by hand looks like the others. `(x, y)` may be
+/// near an edge (the ring is clipped) but must be inside the image.
+pub fn click_marker(bytes: &[u8], x: u32, y: u32, max_pixels: u64) -> Result<Vec<u8>, RedactError> {
+    let (_, width, height) = validate_image(bytes, max_pixels).map_err(RedactError::Image)?;
+    if x >= width || y >= height {
+        return Err(RedactError::NothingToRedact);
+    }
+    let mut img = image::load_from_memory(bytes)
+        .map_err(|e| RedactError::Image(ImageError::Corrupt(e.to_string())))?
+        .to_rgba8();
+    crate::capture::draw_click_marker(&mut img, x as i32, y as i32);
+    encode_lossless(&img)
+}
+
 fn fill(img: &mut RgbaImage, r: Region) {
     for y in r.y..r.y + r.h {
         for x in r.x..r.x + r.w {

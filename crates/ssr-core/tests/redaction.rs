@@ -502,3 +502,158 @@ fn redacting_typed_text_does_not_rewrite_the_users_own_title_or_notes() {
     assert!(!step.description.contains(secret));
     doc.close();
 }
+
+// ── Click marker on a screenshot added by hand ──────────────────────────
+
+const RING: image::Rgba<u8> = image::Rgba([235, 30, 30, 255]);
+
+/// Pixels that differ between two images of the same size.
+fn changed(a: &image::RgbaImage, b: &image::RgbaImage) -> Vec<(u32, u32)> {
+    assert_eq!(a.dimensions(), b.dimensions());
+    a.enumerate_pixels()
+        .filter(|(x, y, p)| *p != b.get_pixel(*x, *y))
+        .map(|(x, y, _)| (x, y))
+        .collect()
+}
+
+/// The ring is drawn around the point, the point itself is left alone, and
+/// every changed pixel is a ring pixel. The original asset stays intact and
+/// the other step sharing it keeps the original.
+#[test]
+fn the_click_marker_is_a_ring_around_the_point_and_leaves_the_original() {
+    let scratch = Scratch::new("mark-ring");
+    let mut s = shared_guide(&scratch);
+    let original = decode(&s.orig);
+
+    s.doc.add_click_marker(s.a, 32, 20).unwrap();
+
+    let a = s.doc.step(s.a).unwrap().screenshot.clone().unwrap();
+    let b = s.doc.step(s.b).unwrap().screenshot.clone().unwrap();
+    assert_ne!(a, s.orig_ref, "the marked step has a new asset");
+    assert_eq!(b, s.orig_ref, "the other step keeps the original");
+    assert_eq!(s.doc.assets().read(&b).unwrap(), s.orig, "bytes intact");
+
+    let marked = decode(&s.doc.assets().read(&a).unwrap());
+    let diff = changed(&marked, &original);
+    assert!(!diff.is_empty(), "something was drawn");
+    for (x, y) in &diff {
+        assert_eq!(marked.get_pixel(*x, *y), &RING, "({x},{y}) is a ring pixel");
+    }
+    assert_eq!(
+        marked.get_pixel(32, 20),
+        original.get_pixel(32, 20),
+        "the clicked point is not covered"
+    );
+    // The ring is on the 16 px circle, 64 px wide image: radius 16.
+    assert_eq!(marked.get_pixel(32 + 16, 20), &RING);
+    assert_eq!(marked.get_pixel(32 - 16, 20), &RING);
+    assert_eq!(marked.get_pixel(32, 20 + 16), &RING);
+    s.doc.close();
+}
+
+/// The same ring the recorder draws on a captured step.
+#[test]
+fn the_click_marker_matches_the_recorders_ring() {
+    let scratch = Scratch::new("mark-same");
+    let mut s = single_guide(&scratch);
+    let mut expected = decode(&s.orig);
+    ssr_core::capture::draw_click_marker(&mut expected, 30, 18);
+
+    s.doc.add_click_marker(s.a, 30, 18).unwrap();
+
+    let a = s.doc.step(s.a).unwrap().screenshot.clone().unwrap();
+    let marked = decode(&s.doc.assets().read(&a).unwrap());
+    assert_eq!(marked, expected);
+    s.doc.close();
+}
+
+/// A point on the very edge is allowed; the ring is clipped, not refused.
+#[test]
+fn the_click_marker_at_a_corner_is_clipped() {
+    let scratch = Scratch::new("mark-corner");
+    let mut s = single_guide(&scratch);
+    s.doc.add_click_marker(s.a, 0, 0).unwrap();
+    s.doc.add_click_marker(s.a, W - 1, H - 1).unwrap();
+    let a = s.doc.step(s.a).unwrap().screenshot.clone().unwrap();
+    let marked = decode(&s.doc.assets().read(&a).unwrap());
+    assert_eq!(marked.dimensions(), (W, H));
+    assert_eq!(marked.get_pixel(16, 0), &RING);
+    s.doc.close();
+}
+
+/// One undo entry per marker; undo gives the original, redo the marked image.
+#[test]
+fn undo_removes_the_click_marker_and_redo_brings_it_back() {
+    let scratch = Scratch::new("mark-undo");
+    let mut s = shared_guide(&scratch);
+    s.doc.add_click_marker(s.a, 32, 20).unwrap();
+    let marked = s.doc.step(s.a).unwrap().screenshot.clone().unwrap();
+    assert_eq!(s.doc.can_undo(), Some(EditKind::ClickMarker));
+
+    assert_eq!(s.doc.undo().unwrap(), EditKind::ClickMarker);
+    assert_eq!(
+        s.doc.step(s.a).unwrap().screenshot,
+        Some(s.orig_ref.clone())
+    );
+    assert_eq!(s.doc.can_redo(), Some(EditKind::ClickMarker));
+
+    assert_eq!(s.doc.redo().unwrap(), EditKind::ClickMarker);
+    assert_eq!(s.doc.step(s.a).unwrap().screenshot, Some(marked));
+    s.doc.close();
+}
+
+#[test]
+fn refused_click_markers_change_nothing() {
+    let scratch = Scratch::new("mark-errors");
+    let mut s = single_guide(&scratch);
+    let blank = s.doc.add_manual_step(1, "No image", None).unwrap();
+    let revision = s.doc.revision();
+
+    assert!(matches!(
+        s.doc.add_click_marker(Uuid::new_v4(), 5, 5),
+        Err(EditError::UnknownStep(_))
+    ));
+    assert_eq!(
+        s.doc.add_click_marker(blank, 5, 5),
+        Err(EditError::NoScreenshot(blank))
+    );
+    assert_eq!(
+        s.doc.add_click_marker(s.a, W, 5),
+        Err(EditError::OutsideImage)
+    );
+    assert_eq!(
+        s.doc.add_click_marker(s.a, 5, H),
+        Err(EditError::OutsideImage)
+    );
+    assert_eq!(s.doc.revision(), revision, "no edit was recorded");
+    assert_eq!(
+        s.doc.step(s.a).unwrap().screenshot,
+        Some(s.orig_ref.clone())
+    );
+
+    // The same point again draws the same pixels: nothing to do.
+    s.doc.add_click_marker(s.a, 32, 20).unwrap();
+    let revision = s.doc.revision();
+    assert_eq!(
+        s.doc.add_click_marker(s.a, 32, 20),
+        Err(EditError::NoChange)
+    );
+    assert_eq!(s.doc.revision(), revision);
+    s.doc.close();
+}
+
+/// The marked image is exported and saved; the unmarked original is not.
+#[test]
+fn the_marked_image_replaces_the_original_in_every_output() {
+    let scratch = Scratch::new("mark-export");
+    let mut s = single_guide(&scratch);
+
+    s.doc.add_click_marker(s.a, 32, 20).unwrap();
+    let marked_ref = s.doc.step(s.a).unwrap().screenshot.clone().unwrap();
+    let marked = s.doc.assets().read(&marked_ref).unwrap();
+    let out = export_all(&s.doc, &scratch, "marked");
+
+    assert_eq!(copies(&out, &s.orig), (0, 0, 0), "unmarked original");
+    assert_eq!(copies(&out, &marked), (1, 1, 1), "marked image");
+    s.doc.close();
+}

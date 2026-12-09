@@ -56,6 +56,7 @@ pub enum Status {
     Undone(EditKind),
     Redone(EditKind),
     RedactFailed(String),
+    MarkerFailed(String),
     Interrupted,
     Discarded,
 }
@@ -165,6 +166,14 @@ impl Status {
                     "Zona no ocultada:"
                 )
             ),
+            Status::MarkerFailed(err) => format!(
+                "{} {err}",
+                lang.pick(
+                    "Anneau non posé :",
+                    "Ring not placed:",
+                    "Anillo no colocado:"
+                )
+            ),
             Status::Interrupted => lang
                 .pick(
                     "Opération interrompue.",
@@ -190,6 +199,7 @@ impl Status {
                 | Status::SaveFailed(_)
                 | Status::OpenFailed(_)
                 | Status::RedactFailed(_)
+                | Status::MarkerFailed(_)
                 | Status::Interrupted
         )
     }
@@ -1058,6 +1068,20 @@ impl App {
             Ok(()) => self.draft = None,
             Err(EditError::NoChange) => {}
             Err(e) => self.status = Status::RedactFailed(self.redact_message(&e)),
+        }
+    }
+
+    /// Draw the red click ring at the image pixel `(x, y)` of the screenshot
+    /// of step `id`. A refusal is shown in the status bar.
+    pub fn add_click_marker(&mut self, id: Uuid, x: u32, y: u32) {
+        if !self.can_edit() {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut() else { return };
+        match doc.add_click_marker(id, x, y) {
+            Ok(()) => self.draft = None,
+            Err(EditError::NoChange) => {}
+            Err(e) => self.status = Status::MarkerFailed(self.redact_message(&e)),
         }
     }
 

@@ -86,6 +86,7 @@ pub enum EditKind {
     Import,
     Redact,
     RedactImage,
+    ClickMarker,
     GuideInfo,
 }
 
@@ -121,6 +122,11 @@ impl EditKind {
                 "masquer une zone de la capture",
                 "black out screenshot area",
                 "ocultar una zona de la captura",
+            ),
+            EditKind::ClickMarker => lang.pick(
+                "ajouter le repère de clic",
+                "add click marker",
+                "añadir la marca de clic",
             ),
             EditKind::GuideInfo => {
                 lang.pick("modifier le guide", "edit guide details", "editar la guía")
@@ -750,6 +756,38 @@ impl EditorDocument {
             return Err(EditError::NoChange);
         }
         self.edit(EditKind::RedactImage, |_, steps| {
+            steps[i].screenshot = Some(new);
+            Ok(())
+        })
+    }
+
+    /// Draw the red click ring at the image pixel `(x, y)` of the screenshot
+    /// of step `id`. Like [`Self::redact_image`]: the pixels change in a NEW
+    /// asset, only this step points at it, one undo entry. For a screenshot
+    /// added by hand, which has no ring because it was not captured at a click.
+    pub fn add_click_marker(&mut self, id: Uuid, x: u32, y: u32) -> Result<(), EditError> {
+        let i = self.index_of(id)?;
+        let old = self.steps[i]
+            .screenshot
+            .clone()
+            .ok_or(EditError::NoScreenshot(id))?;
+        let bytes = self
+            .assets
+            .read(&old)
+            .map_err(|e| EditError::Image(e.to_string()))?;
+        let marked = redact::click_marker(&bytes, x, y, ImportLimits::default().max_pixels)
+            .map_err(|e| match e {
+                RedactError::NothingToRedact => EditError::OutsideImage,
+                other => EditError::Image(other.to_string()),
+            })?;
+        let (new, _) = self
+            .assets
+            .put(&marked, assets::ImageKind::Webp)
+            .map_err(|e| EditError::Image(e.to_string()))?;
+        if new == old {
+            return Err(EditError::NoChange);
+        }
+        self.edit(EditKind::ClickMarker, |_, steps| {
             steps[i].screenshot = Some(new);
             Ok(())
         })

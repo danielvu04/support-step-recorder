@@ -55,6 +55,8 @@ pub enum Icon {
     Import,
     /// A solid block over a frame: black out an area of a screenshot.
     Redact,
+    /// A ring around a dot: the click marker of a screenshot.
+    ClickMarker,
 }
 
 impl Icon {
@@ -356,6 +358,10 @@ impl Icon {
                     s * 0.03,
                     color,
                 );
+            }
+            Icon::ClickMarker => {
+                painter.circle_stroke(c, s * 0.36, stroke);
+                painter.circle_filled(c, s * 0.08, color);
             }
             Icon::Import => {
                 line(at(0.0, -0.40), at(0.0, 0.10));
