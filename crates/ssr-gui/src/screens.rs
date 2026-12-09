@@ -345,9 +345,9 @@ pub fn review_header(app: &mut App, root: &mut egui::Ui) {
     // sooner so Undo/Redo always stay visible.
     let compact = root.available_width()
         < match lang {
-            ssr_core::Lang::Fr => 1320.0,
-            ssr_core::Lang::En => 1180.0,
-            ssr_core::Lang::Es => 1280.0,
+            ssr_core::Lang::Fr => 880.0,
+            ssr_core::Lang::En => 780.0,
+            ssr_core::Lang::Es => 840.0,
         };
 
     #[derive(Clone, Copy, PartialEq)]

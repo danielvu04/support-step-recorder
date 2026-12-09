@@ -12,7 +12,7 @@ use std::fmt;
 
 use image::{Rgba, RgbaImage};
 
-use crate::assets::{validate_image, ImageError};
+use crate::assets::{decode_validated_image, ImageError};
 
 /// What a redacted pixel becomes.
 pub const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
@@ -68,17 +68,14 @@ impl std::error::Error for RedactError {}
 /// `bytes` (PNG, JPEG or WebP, at most `max_pixels`) with every region filled
 /// with solid black, as lossless WebP.
 pub fn blackout(bytes: &[u8], regions: &[Region], max_pixels: u64) -> Result<Vec<u8>, RedactError> {
-    let (_, width, height) = validate_image(bytes, max_pixels).map_err(RedactError::Image)?;
+    let (_, mut img) = decode_validated_image(bytes, max_pixels).map_err(RedactError::Image)?;
     let regions: Vec<Region> = regions
         .iter()
-        .filter_map(|r| r.clamped(width, height))
+        .filter_map(|r| r.clamped(img.width(), img.height()))
         .collect();
     if regions.is_empty() {
         return Err(RedactError::NothingToRedact);
     }
-    let mut img = image::load_from_memory(bytes)
-        .map_err(|e| RedactError::Image(ImageError::Corrupt(e.to_string())))?
-        .to_rgba8();
     for r in &regions {
         fill(&mut img, *r);
     }
@@ -91,13 +88,10 @@ pub fn blackout(bytes: &[u8], regions: &[Region], max_pixels: u64) -> Result<Vec
 /// so a screenshot added by hand looks like the others. `(x, y)` may be
 /// near an edge (the ring is clipped) but must be inside the image.
 pub fn click_marker(bytes: &[u8], x: u32, y: u32, max_pixels: u64) -> Result<Vec<u8>, RedactError> {
-    let (_, width, height) = validate_image(bytes, max_pixels).map_err(RedactError::Image)?;
-    if x >= width || y >= height {
+    let (_, mut img) = decode_validated_image(bytes, max_pixels).map_err(RedactError::Image)?;
+    if x >= img.width() || y >= img.height() {
         return Err(RedactError::NothingToRedact);
     }
-    let mut img = image::load_from_memory(bytes)
-        .map_err(|e| RedactError::Image(ImageError::Corrupt(e.to_string())))?
-        .to_rgba8();
     crate::capture::draw_click_marker(&mut img, x as i32, y as i32);
     encode_lossless(&img)
 }

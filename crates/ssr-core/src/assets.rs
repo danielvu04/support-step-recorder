@@ -93,12 +93,12 @@ impl fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-/// Check that `bytes` is a sane PNG/JPEG/WebP of at most `max_pixels` pixels.
-///
-/// The dimensions are read from the header first, so a decompression bomb is
-/// refused before anything is allocated; the full decode then runs under an
-/// allocation limit and proves the file is not truncated or malformed.
-pub fn validate_image(bytes: &[u8], max_pixels: u64) -> Result<(ImageKind, u32, u32), ImageError> {
+/// Check that `bytes` is a sane PNG/JPEG/WebP of at most `max_pixels` pixels
+/// and return the decoded RGBA image.
+pub fn decode_validated_image(
+    bytes: &[u8],
+    max_pixels: u64,
+) -> Result<(ImageKind, image::RgbaImage), ImageError> {
     let kind = ImageKind::sniff(bytes).ok_or(ImageError::UnsupportedFormat)?;
     let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), kind.format())
         .into_dimensions()
@@ -116,10 +116,20 @@ pub fn validate_image(bytes: &[u8], max_pixels: u64) -> Result<(ImageKind, u32, 
     limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8 + 64 * 1024 * 1024);
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), kind.format());
     reader.limits(limits);
-    reader
+    let dynamic = reader
         .decode()
         .map_err(|e| ImageError::Corrupt(e.to_string()))?;
-    Ok((kind, width, height))
+    Ok((kind, dynamic.to_rgba8()))
+}
+
+/// Check that `bytes` is a sane PNG/JPEG/WebP of at most `max_pixels` pixels.
+///
+/// The dimensions are read from the header first, so a decompression bomb is
+/// refused before anything is allocated; the full decode then runs under an
+/// allocation limit and proves the file is not truncated or malformed.
+pub fn validate_image(bytes: &[u8], max_pixels: u64) -> Result<(ImageKind, u32, u32), ImageError> {
+    let (kind, rgba) = decode_validated_image(bytes, max_pixels)?;
+    Ok((kind, rgba.width(), rgba.height()))
 }
 
 /// SHA-256 of `bytes`, in lower-case hexadecimal.
