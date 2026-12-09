@@ -172,7 +172,7 @@ fn on_click(
     let _ = jobs.send(Job {
         pixels,
         path,
-        quality: 55.0,
+        quality: 80.0,
     });
 }
 
