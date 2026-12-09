@@ -28,6 +28,7 @@ pub mod model;
 pub mod progress;
 pub mod project;
 pub mod recorder;
+pub mod redact;
 #[cfg(target_os = "linux")]
 pub mod screencast;
 pub mod session;

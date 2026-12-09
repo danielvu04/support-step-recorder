@@ -521,7 +521,7 @@ pub fn enlarged(app: &mut App, ctx: &egui::Context) {
                 }
             });
             child.add_space(4.0);
-            viewer.show(&mut child, &tex, lang, false);
+            viewer.show(&mut child, &tex, lang, false, false);
         });
     if !close {
         app.enlarged = Some(viewer);

@@ -55,6 +55,8 @@ pub enum Status {
     Imported(usize),
     Undone(EditKind),
     Redone(EditKind),
+    RedactFailed(String),
+    MarkerFailed(String),
     Interrupted,
     Discarded,
 }
@@ -156,6 +158,22 @@ impl Status {
                 lang.pick("Rétabli :", "Redone:", "Rehecho:"),
                 k.label(lang)
             ),
+            Status::RedactFailed(err) => format!(
+                "{} {err}",
+                lang.pick(
+                    "Zone non masquée :",
+                    "Area not blacked out:",
+                    "Zona no ocultada:"
+                )
+            ),
+            Status::MarkerFailed(err) => format!(
+                "{} {err}",
+                lang.pick(
+                    "Anneau non posé :",
+                    "Ring not placed:",
+                    "Anillo no colocado:"
+                )
+            ),
             Status::Interrupted => lang
                 .pick(
                     "Opération interrompue.",
@@ -180,6 +198,8 @@ impl Status {
                 | Status::ExportFailed(_)
                 | Status::SaveFailed(_)
                 | Status::OpenFailed(_)
+                | Status::RedactFailed(_)
+                | Status::MarkerFailed(_)
                 | Status::Interrupted
         )
     }
@@ -1036,6 +1056,55 @@ impl App {
     }
 
     /// Add a PNG/JPEG/WebP: attach to the selected step or make a new step.
+    /// Black out `region` (image pixels) of the screenshot of step `id`.
+    /// A refusal is shown in the status bar: nothing changed, and the user
+    /// has to know.
+    pub fn redact_image(&mut self, id: Uuid, region: ssr_core::redact::Region) {
+        if !self.can_edit() {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut() else { return };
+        match doc.redact_image(id, &[region]) {
+            Ok(()) => self.draft = None,
+            Err(EditError::NoChange) => {}
+            Err(e) => self.status = Status::RedactFailed(self.redact_message(&e)),
+        }
+    }
+
+    /// Draw the red click ring at the image pixel `(x, y)` of the screenshot
+    /// of step `id`. A refusal is shown in the status bar.
+    pub fn add_click_marker(&mut self, id: Uuid, x: u32, y: u32) {
+        if !self.can_edit() {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut() else { return };
+        match doc.add_click_marker(id, x, y) {
+            Ok(()) => self.draft = None,
+            Err(EditError::NoChange) => {}
+            Err(e) => self.status = Status::MarkerFailed(self.redact_message(&e)),
+        }
+    }
+
+    fn redact_message(&self, e: &EditError) -> String {
+        match e {
+            EditError::OutsideImage => self
+                .t(
+                    "la sélection est hors de l'image.",
+                    "the selection is outside the image.",
+                    "la selección está fuera de la imagen.",
+                )
+                .into(),
+            EditError::NoScreenshot(_) | EditError::UnknownStep(_) => self
+                .t(
+                    "cette étape n'a plus de capture.",
+                    "this step has no screenshot any more.",
+                    "este paso ya no tiene captura.",
+                )
+                .into(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn add_image(&mut self) {
         if !self.can_edit() {
             return;
